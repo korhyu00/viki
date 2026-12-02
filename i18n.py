@@ -136,11 +136,36 @@ def tr(text, depth=0):
                 if suf.strip() == ":":
                     suf = "：" if _lang in ("zh", "ja") else ":"
                 t = t2 + suf
+        if t is None and core.startswith("«") and core.endswith("»") and len(core) > 2:   # « une commande »
+            inner = core[1:-1].strip()
+            t2 = tr(inner, depth + 1)
+            if t2 != inner:
+                q = {"en": ("“", "”"), "zh": ("“", "”"), "ja": ("「", "」")}.get(_lang, ("« ", " »"))
+                t = q[0] + t2 + q[1]
+        if t is None and "<" in core and ">" in core:             # HTML : chaque morceau de texte entre les balises
+            morceaux = re.split(r"(<[^>]+>|&nbsp;)", core)
+            tm = [m if (not m or m.startswith("<") or m == "&nbsp;") else tr(m, depth + 1) for m in morceaux]
+            if tm != morceaux:
+                t = "".join(tm)
+        if t is None:
+            mn = re.match(r"^(\d+[.)]\s+)(.+)$", core, re.S)     # « 3. Un conseil »
+            if mn:
+                t2 = tr(mn.group(2), depth + 1)
+                if t2 != mn.group(2):
+                    t = mn.group(1) + t2
         if t is None and "\n" in core:
             lines = core.split("\n")
             tl = [tr(x, depth + 1) for x in lines]
             if tl != lines:
                 t = "\n".join(tl)
+        if t is None and depth < 3:                               # « Titre — Viki », « nom · taille · rôle »
+            for rx in (r"(\s+[—·]\s+)", r"(?<=[.!?…»])(\s+)(?=[A-ZÀ-ÖØ-Þ«✅❌⚠💡➜🔇])"):
+                morceaux = re.split(rx, core)
+                if len(morceaux) > 1:
+                    tm = [m if i % 2 else tr(m, depth + 1) for i, m in enumerate(morceaux)]
+                    if tm != morceaux:
+                        t = "".join(tm)
+                        break
         if t is not None:
             out = lead + t + trail
     out = out if out is not None else text
@@ -271,6 +296,20 @@ _orig_button = QAbstractButton.setText
 _orig_action = QAction.setText
 _orig_tip = QWidget.setToolTip
 _orig_title = QWidget.setWindowTitle
+try:
+    from PyQt6.QtWidgets import QTextEdit as _QTE, QPlainTextEdit as _QPTE
+    _orig_te_plain, _orig_te_append = _QTE.setPlainText, _QTE.append
+    _orig_pte_plain, _orig_pte_append = _QPTE.setPlainText, _QPTE.appendPlainText
+except Exception:
+    _QTE = None
+
+
+def _ro(w):
+    """Seulement les zones de texte en lecture seule : ce que l'utilisateur écrit n'est jamais traduit."""
+    try:
+        return w.isReadOnly() and not _skip(w)
+    except Exception:
+        return False
 
 
 def _patch():
@@ -284,6 +323,11 @@ def _patch():
     QAction.setText = lambda self, s: _orig_action(self, tr(s))
     QWidget.setToolTip = lambda self, s: _orig_tip(self, tr(s))
     QWidget.setWindowTitle = lambda self, s: _orig_title(self, tr(s))
+    if _QTE is not None:
+        _QTE.setPlainText = lambda self, s: _orig_te_plain(self, tr(s) if _ro(self) else s)
+        _QTE.append = lambda self, s: _orig_te_append(self, tr(s) if _ro(self) else s)
+        _QPTE.setPlainText = lambda self, s: _orig_pte_plain(self, tr(s) if _ro(self) else s)
+        _QPTE.appendPlainText = lambda self, s: _orig_pte_append(self, tr(s) if _ro(self) else s)
 
 
 def install(app, code):

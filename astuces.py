@@ -509,7 +509,28 @@ def to_french(text):
                 if a["id"] == "fichier" and not re.match(r"^(?:mon|ma|mes|le|la|les)\b", x, re.I):
                     return "trouve mon " + x
                 return a["canon"].replace("{x}", x).strip()
-    return None
+    return _retour_fr(raw)
+
+
+_INVERSE = {}
+
+
+def _retour_fr(raw):
+    """Phrase exacte d'une traduction (ex. un exemple de l'aide recopié) -> la commande française d'origine."""
+    try:
+        import i18n, traductions
+        code = i18n.lang()
+        if code == "fr":
+            return None
+        if code not in _INVERSE:
+            inv = {}
+            for s, t in zip(traductions.SOURCES, traductions.T.get(code) or []):
+                if s and t and "{" not in s and len(s) < 120:
+                    inv.setdefault(_sa(t).strip(" !?.。！？“”「」«»\u00a0").lower(), s)
+            _INVERSE[code] = inv
+        return _INVERSE[code].get(_sa(raw).strip(" !?.。！？“”「」«»\u00a0").lower())
+    except Exception:
+        return None
 
 
 def is_help(text):

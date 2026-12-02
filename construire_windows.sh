@@ -60,6 +60,7 @@ ICON
 echo "=== 5/6 Fabrication du .exe (PyInstaller)"
 B="$W/app"; rm -rf "$B" && mkdir -p "$B"
 for f in *.py; do cp "$f" "$B/"; done                 # tous les modules (les nouveaux aussi)
+cp installer_windows.ps1 "$B/"
 HIDDEN=(); for f in *.py; do m="${f%.py}"; [ "$m" = compagnon ] || HIDDEN+=(--hidden-import "$m"); done
 cp -r assets "$B/"; rm -rf "$B/assets/"*/original "$B/assets/original"
 rm -rf "$B/piper" && cp -r "$PIPER_DIR" "$B/piper"
@@ -71,7 +72,7 @@ $RUN "$PY" -m PyInstaller --noconfirm --clean --windowed --name Viki --icon "Z:$
     --paths "Z:$W/stubs" --hidden-import av \
     "${HIDDEN[@]}" --hidden-import sounddevice --python-option "X utf8" \
     --collect-data _sounddevice_data --collect-binaries _sounddevice_data --collect-all live2d --collect-all OpenGL \
-    --add-data "assets;assets" --add-data "ecoute.py;." --add-data "piper;piper" --add-data "whispercpp;whispercpp" --add-data "voices;voices" \
+    --add-data "assets;assets" --add-data "ecoute.py;." --add-data "voix_legere.py;." --add-data "voix_naturelle.py;." --add-data "installer_windows.ps1;." --add-data "piper;piper" --add-data "whispercpp;whispercpp" --add-data "voices;voices" \
     --exclude-module tkinter --exclude-module faster_whisper --exclude-module ctranslate2 --exclude-module PyQt6.QtQml --exclude-module PyQt6.QtQuick \
     --exclude-module PyQt6.QtMultimedia --exclude-module PyQt6.QtPdf --exclude-module PyQt6.Qt3DCore \
     compagnon.py 2>&1 | grep -E "ERROR|completed successfully" || true
@@ -82,7 +83,7 @@ $RUN "$PY" -m PyInstaller --noconfirm --console --name Viki-console --distpath d
     --icon "Z:$W/icone.ico" --paths "Z:$W/stubs" --hidden-import av \
     "${HIDDEN[@]}" --hidden-import sounddevice --python-option "X utf8" \
     --collect-data _sounddevice_data --collect-binaries _sounddevice_data --collect-all live2d --collect-all OpenGL \
-    --add-data "assets;assets" --add-data "ecoute.py;." --add-data "piper;piper" --add-data "whispercpp;whispercpp" --add-data "voices;voices" \
+    --add-data "assets;assets" --add-data "ecoute.py;." --add-data "voix_legere.py;." --add-data "voix_naturelle.py;." --add-data "installer_windows.ps1;." --add-data "piper;piper" --add-data "whispercpp;whispercpp" --add-data "voices;voices" \
     --exclude-module tkinter --exclude-module faster_whisper --exclude-module ctranslate2 --exclude-module PyQt6.QtQml --exclude-module PyQt6.QtQuick \
     --exclude-module PyQt6.QtMultimedia --exclude-module PyQt6.QtPdf --exclude-module PyQt6.Qt3DCore \
     compagnon.py 2>&1 | grep -E "ERROR|COLLECT.*completed" || true
@@ -108,8 +109,20 @@ Double-clique sur Viki.exe.
 - Tout reste sur ton PC. Tes réglages et souvenirs : %APPDATA%\Viki
   Voix, modèles et personnages : %LOCALAPPDATA%\Viki
 - Clic droit sur elle : Réglages. Double-clic : lui écrire.
-- Pour discuter avec elle : installe Ollama (https://ollama.com), puis Réglages → Discussion.
+- Les IA s'installent depuis Viki, en un clic, sans droits administrateur (tout va dans %LOCALAPPDATA%\Viki) :
+    * Discuter : Réglages → Discussion → « Installer Ollama », puis choisis un modèle.
+    * Images et musique : Atelier → « IA sur mon PC » → « Installer le moteur ».
+    * Voix légère / naturelle : Réglages → Voix.   * Mangas : Réglages → manga-ocr.
+  Une fenêtre PowerShell montre chaque étape ; tu peux la fermer quand elle dit que c'est fini.
 - Si elle n'a pas de voix : Réglages → Voix → « Télécharger sa voix ».
+
+Viki for Windows (English)
+- Double-click Viki.exe. Right-click her: Settings. Double-click: write to her.
+- AIs install from inside Viki in one click, no administrator rights needed (everything goes to %LOCALAPPDATA%\Viki):
+    * Chat: Settings → Chat → "Install Ollama", then pick a model.
+    * Images and music: Workshop → "AI on my PC" → "Install the engine".
+    * Light / natural voice: Settings → Voice.   * Manga: Settings → manga-ocr.
+- SmartScreen "Windows protected your PC": click "More info" then "Run anyway".
 - Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » (programme non signé) :
   clique sur « Informations complémentaires » puis « Exécuter quand même ».
 TXT

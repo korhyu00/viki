@@ -619,6 +619,11 @@ def pc_status_text(st):
         parts.append(f"processeur à {st['cpu']:.0f} °C")
     if st.get("uptime"):
         parts.append(f"allumé depuis {fmt_duree(st['uptime'])}")
+    try:
+        import i18n
+        parts = [i18n.tr(x) for x in parts]
+    except Exception:
+        pass
     return ("Ton PC va bien : " if parts else "Je n'arrive pas à lire l'état du PC. ") + ", ".join(parts) + "."
 
 
@@ -1379,13 +1384,26 @@ class Game:
     def answer(self, text):
         """-> (réponse, émotion, fini ?) ou None si le message n'est pas une réponse au jeu."""
         t = sans_accents(text.strip().rstrip(" !?."))
-        if re.match(r"^(stop|arrete|fin|j'arrete|on arrete|quitte)\b", t):
+        if re.match(r"^(stop|arrete|fin|j'arrete|on arrete|quitte|quit|end|para|basta|хватит|стоп|停|やめ|बस|रुको)", t):
             return (f"D'accord, on arrête ! Score : toi {self.score[0]}, moi {self.score[1]}.", "", True)
         if self.kind == "pfc":
             m = re.search(r"\b(pierre|caillou|feuille|papier|ciseaux?)\b", t)
-            if not m:
+            you = None
+            if m:
+                you = {"caillou": "pierre", "papier": "feuille", "ciseau": "ciseaux"}.get(m.group(1), m.group(1))
+            else:                                   # dans les autres langues de Viki
+                low = text.lower()
+                for mot, fr in (("rock", "pierre"), ("stone", "pierre"), ("piedra", "pierre"), ("камень", "pierre"),
+                                ("石头", "pierre"), ("グー", "pierre"), ("いし", "pierre"), ("पत्थर", "pierre"),
+                                ("paper", "feuille"), ("papel", "feuille"), ("бумага", "feuille"), ("布", "feuille"),
+                                ("パー", "feuille"), ("かみ", "feuille"), ("कागज़", "feuille"), ("कागज", "feuille"),
+                                ("scissors", "ciseaux"), ("tijera", "ciseaux"), ("ножниц", "ciseaux"), ("剪刀", "ciseaux"),
+                                ("チョキ", "ciseaux"), ("はさみ", "ciseaux"), ("कैंची", "ciseaux")):
+                    if mot in low:
+                        you = fr
+                        break
+            if not you:
                 return None
-            you = {"caillou": "pierre", "papier": "feuille", "ciseau": "ciseaux"}.get(m.group(1), m.group(1))
             me = random.choice(list(PFC))
             if PFC[you] == me:
                 self.score[0] += 1

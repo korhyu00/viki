@@ -23,7 +23,9 @@ EXPRESSIONS = {"joie": "Joie (grand sourire)", "triste": "Tristesse", "boude": "
 
 # ================================================================ netteté (Real-ESRGAN)
 def find_upscaler():
-    for cand in (DATA_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan.exe",
+    for cand in (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Viki" / "tools" / "realesrgan" /
+                 "realesrgan-ncnn-vulkan.exe",
+                 DATA_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan.exe",
                  DATA_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan",
                  APP_DIR / "tools" / "realesrgan" / "realesrgan-ncnn-vulkan"):
         if cand.exists():
@@ -35,7 +37,8 @@ def upscale_file(src, dst, factor=2):
     """Agrandit une image avec le modèle anime (x4) puis la ramène à `factor` : traits nets, sans flou."""
     exe = find_upscaler()
     if not exe:
-        raise RuntimeError("Real-ESRGAN n'est pas installé (bash installer_nettete.sh).")
+        raise RuntimeError("Real-ESRGAN n'est pas installé (Réglages → Personnage → « Rendre plus net »)." if os.name == "nt"
+                           else "Real-ESRGAN n'est pas installé (bash installer_nettete.sh).")
     tmp = str(dst) + ".x4.png"
     models = Path(exe).parent / "models"
     cmd = [exe, "-i", str(src), "-o", tmp, "-n", "realesrgan-x4plus-anime", "-s", "4", "-t", "256"]

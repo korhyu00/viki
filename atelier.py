@@ -410,6 +410,8 @@ def start_comfy(vram=0.0, force_override=False):
     py = d / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     base = [str(py), "main.py", "--listen", "127.0.0.1", "--port", "8188", "--disable-auto-launch",
             "--preview-method", "auto"]
+    if (d / ".viki_directml").exists():          # Windows + carte AMD / Intel : DirectML
+        base.append("--directml")
     try:
         cache = json.loads(Path(GPU_FILE).read_text(encoding="utf-8", errors="replace"))
     except Exception:
@@ -1746,9 +1748,19 @@ class Atelier(QWidget):
 
     def install_engine(self):
         if os.name == "nt":
-            QDesktopServices.openUrl(QUrl("https://www.comfy.org/download"))
-            self.comp.say("Sous Windows, installe « ComfyUI Desktop » depuis la page que j'ouvre, puis lance-le : "
-                          "je le trouverai toute seule.")
+            try:
+                import windows_outils as W
+                import i18n
+                ok = W.installer_ia("images", ENGINE_DIR, i18n.lang())
+            except Exception:
+                ok = False
+            if ok:
+                self.comp.say("L'installation se fait dans la fenêtre qui vient de s'ouvrir (10 à 20 minutes, rien à "
+                              "faire). Quand c'est fini, clique sur « Vérifier » !")
+            else:
+                QDesktopServices.openUrl(QUrl("https://www.comfy.org/download"))
+                self.comp.say("Je n'ai pas pu lancer l'installation : installe « ComfyUI Desktop » depuis la page "
+                              "que j'ouvre, puis lance-le, je le trouverai toute seule.")
             return
         src = Path(__file__).resolve().parent / "installer_images.sh"
         dst = Path(ENGINE_DIR).parent / src.name

@@ -3877,9 +3877,9 @@ class PointPicker(QWidget):
                 p.drawRect(r)
                 tl = r.topLeft() + QPointF(4, 14)
             p.setPen(QColor(0, 0, 0, 170))
-            p.drawText(tl + QPointF(1, 1), ZONE_TYPES.get(t, (t,))[0])
+            p.drawText(tl + QPointF(1, 1), (i18n.tr(ZONE_TYPES.get(t, (t,))[0]) if i18n else ZONE_TYPES.get(t, (t,))[0]))
             p.setPen(QColor("#ffffff") if sel else c)
-            p.drawText(tl, ZONE_TYPES.get(t, (t,))[0])
+            p.drawText(tl, (i18n.tr(ZONE_TYPES.get(t, (t,))[0]) if i18n else ZONE_TYPES.get(t, (t,))[0]))
         for n, (x, y) in enumerate(self.points):
             label = self.labels[n] if n < len(self.labels) else ""
             eye = "œil" in label
@@ -4453,11 +4453,29 @@ class ModelDialog(QDialog):
             return
         try:
             os.startfile(info)                     # l'installateur officiel s'ouvre
-            self.status.setText("L'installateur d'Ollama est ouvert : clique sur « Install ». Quand c'est fini, "
-                                "clique sur « Réessayer » ici.")
+            self.status.setText("L'installateur d'Ollama est ouvert : clique sur « Install ». Je regarde toute seule "
+                                "quand c'est fini.")
         except Exception as e:
             self.status.setText(f"Impossible d'ouvrir l'installateur : {e}")
-        QTimer.singleShot(30000, self.refresh)
+        # on surveille la fin de l'installation (jusqu'à 20 min) : plus besoin de cliquer sur « Réessayer »
+        self._attente_ollama = 0
+
+        def guetter():
+            self._attente_ollama += 1
+            if self._attente_ollama > 120:
+                return
+            if ollama_local_exe() and not self.running:
+                try:
+                    start_ollama_local()
+                except Exception:
+                    pass
+            self.refresh()
+            if not self.running:
+                QTimer.singleShot(10000, guetter)
+            else:
+                self.status.setText("✅ Ollama est prêt ! Choisis un modèle (le premier est conseillé) puis clique "
+                                    "sur « Installer ».")
+        QTimer.singleShot(15000, guetter)
 
     def _on_progress(self, status, done, total):
         if total:
@@ -11775,8 +11793,25 @@ class Companion(QWidget):
         """Lance le script d'installation d'une voix avancée dans un terminal, dans le dossier de données."""
         self._installing = kind
         src = APP_DIR / NAT_ENGINES[kind]["install"]
-        if IS_WIN or not src.exists():
-            return self.say("L'installation automatique de la voix naturelle n'est possible que sous Linux.")
+        if IS_WIN:
+            try:
+                import windows_outils as W
+                piper_exe = APP_DIR / "piper" / "piper.exe"
+                vp = next((v for d in VOICE_DIRS for v in sorted(d.glob("fr_FR-*.onnx"))), None)
+                ok = W.installer_ia("voix_legere" if kind == "legere" else "voix_naturelle", DATA_DIR,
+                                    self.cfg.get("langue", "fr"), piper_exe if vp else "", vp or "")
+            except Exception:
+                ok = False
+            if not ok:
+                return self.say("Je n'ai pas pu ouvrir la fenêtre d'installation.")
+            self.say(f"L'installation se fait dans la fenêtre qui vient de s'ouvrir ({'environ 6 Go' if kind == 'naturelle' else 'environ 1 Go'}"
+                     f", ça peut être long). Quand c'est fini, choisis « {NAT_ENGINES[kind]['nom']} » dans Réglages → Voix.")
+            self._nat_watch = QTimer(self)
+            self._nat_watch.timeout.connect(self._natural_installed_check)
+            self._nat_watch.start(15000)
+            return
+        if not src.exists():
+            return self.say("L'installation automatique de la voix naturelle n'est pas disponible ici.")
         dst = DATA_DIR / NAT_ENGINES[kind]["install"]
         try:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -12704,8 +12739,17 @@ class Companion(QWidget):
 
     def install_manga_ocr(self):
         src = APP_DIR / "install_manga_ocr.sh"
-        if IS_WIN or not src.exists():
-            return self.say("L'installation automatique de manga-ocr n'est possible que sous Linux.")
+        if IS_WIN:
+            try:
+                import windows_outils as W
+                ok = W.installer_ia("manga_ocr", DATA_DIR, self.cfg.get("langue", "fr"))
+            except Exception:
+                ok = False
+            self._mocr = None
+            return self.say("L'installation de manga-ocr se fait dans la fenêtre qui vient de s'ouvrir (environ 1 Go)."
+                            if ok else "Je n'ai pas pu ouvrir la fenêtre d'installation.")
+        if not src.exists():
+            return self.say("L'installation automatique de manga-ocr n'est pas disponible ici.")
         dst = DATA_DIR / src.name
         try:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -16365,15 +16409,15 @@ class Companion(QWidget):
         def done(r):
             if annoncer and isinstance(r, tuple):
                 self.say(f"C'est fait ! J'ai lu {r[0]} fichiers. Demande-moi « d'après mes notes… ».")
-            w = self.__dict__.get("memoire_win")
+            w = self.__dict__.get("memoire_fichiers_win")
             if w is not None and w.isVisible():
                 w.rafraichir()
         self._bg(lambda: memoire_fichiers.indexer(dossiers), done)
 
     def memoire_fenetre(self):
-        w = self.__dict__.get("memoire_win")
+        w = self.__dict__.get("memoire_fichiers_win")      # (« memoire_win » = la fenêtre des souvenirs)
         if w is None:
-            w = self.memoire_win = memoire_fichiers.Fenetre(self)
+            w = self.memoire_fichiers_win = memoire_fichiers.Fenetre(self)
         w.rafraichir()
         w.show()
         w.raise_()
@@ -17972,6 +18016,9 @@ class Companion(QWidget):
                 pass
         if not lignes:
             return "Cette semaine on s'est peu vus… J'espère que tu vas bien ! On se rattrape la semaine prochaine ?"
+        if i18n:
+            lg = self.cfg.get("langue", "fr")
+            lignes = [i18n.tr_to(x, lg) or x for x in lignes]
         return ("📅 Notre semaine : " + ", ".join(lignes) + ". Merci d'être passé me voir !" +
                 (" Dis « quiz de la semaine » pour réviser ce qu'on a appris !"
                  if (self.cfg.get("quotidien") or {}).get("faits_semaine") else ""))
@@ -18970,6 +19017,8 @@ class Companion(QWidget):
         else:
             self.bubble_text = ("🔇 Chut… je me tais " + self.mute_label() + ".\n"
                                 "Pour me réentendre : clic droit → 🔊 Réactiver sa voix, ou dis « tu peux reparler ».")
+            if i18n:
+                self.bubble_text = i18n.tr_to(self.bubble_text, self.cfg.get("langue", "fr")) or self.bubble_text
             self.bubble_until = time.monotonic() + 6
             self._update_mask()
 
@@ -21665,6 +21714,14 @@ class Companion(QWidget):
 
     def sharpen_character(self):
         if not visuel or not visuel.find_upscaler():
+            if IS_WIN:
+                try:
+                    import windows_outils as W
+                    if W.installer_ia("nettete", DATA_DIR, self.cfg.get("langue", "fr")):
+                        return self.say("J'installe l'outil de netteté (Real-ESRGAN, environ 45 Mo) dans la fenêtre "
+                                        "qui vient de s'ouvrir. Quand c'est fini, redemande-moi « rendre plus net » !")
+                except Exception:
+                    pass
             QMessageBox.information(None, "Netteté", "Il faut d'abord installer l'outil de netteté (Real-ESRGAN, "
                                     "local, utilise ta carte graphique) :\n\n    bash installer_nettete.sh")
             return

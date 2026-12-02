@@ -483,17 +483,13 @@ def bilan_rapide():
 
 GUIDE = """EN CAS DE PROBLÈME (piratage, virus, compte volé)
 
-1. Garde ton calme et coupe internet (débranche le câble ou coupe le Wi-Fi) si tu vois des choses bizarres :
-   souris qui bouge toute seule, fenêtres qui s'ouvrent, demande de rançon, mots de passe changés.
-2. Depuis un AUTRE appareil sûr (ton téléphone), change d'abord le mot de passe de ta boîte mail, puis de tes
-   comptes importants (banque, réseaux sociaux, Steam, Google, Discord…). Active la double authentification.
+1. Garde ton calme et coupe internet (débranche le câble ou coupe le Wi-Fi) si tu vois des choses bizarres : souris qui bouge toute seule, fenêtres qui s'ouvrent, demande de rançon, mots de passe changés.
+2. Depuis un AUTRE appareil sûr (ton téléphone), change d'abord le mot de passe de ta boîte mail, puis de tes comptes importants (banque, réseaux sociaux, Steam, Google, Discord…). Active la double authentification.
 3. Préviens ta banque tout de suite si un paiement a pu être fait.
 4. Ne paie jamais de rançon et ne rappelle jamais un « support technique » qui t'a contacté : c'est une arnaque.
 5. Fais des captures d'écran de ce que tu vois (messages, adresses) : ça servira.
-6. En France : le site cybermalveillance.gouv.fr donne de l'aide gratuite et des prestataires près de chez toi.
-   Pour porter plainte : commissariat, gendarmerie, ou la plateforme THESEE en ligne pour les escroqueries.
-7. Pour repartir de zéro en sécurité : sauvegarde tes fichiers personnels (pas les programmes), réinstalle le
-   système, puis remets tes fichiers après les avoir vérifiés.
+6. En France : le site cybermalveillance.gouv.fr donne de l'aide gratuite et des prestataires près de chez toi. Pour porter plainte : commissariat, gendarmerie, ou la plateforme THESEE en ligne pour les escroqueries.
+7. Pour repartir de zéro en sécurité : sauvegarde tes fichiers personnels (pas les programmes), réinstalle le système, puis remets tes fichiers après les avoir vérifiés.
 
 LES BONS RÉFLEXES AU QUOTIDIEN
 • Un mot de passe différent par site, dans un gestionnaire (KeePassXC, Bitwarden).

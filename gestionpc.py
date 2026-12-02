@@ -16,6 +16,14 @@ import time
 import urllib.request
 from pathlib import Path
 
+
+def _tr(x):
+    try:
+        import i18n
+        return i18n.tr(x)
+    except Exception:
+        return x
+
 HIST_FILE = None          # fixé par compagnon.py : ~/.local/share/viki/historique_pc.json
 HOME = Path.home()
 
@@ -714,13 +722,13 @@ def make_dashboard(comp):
             f = p.font()
             f.setPointSizeF(9.5)
             p.setFont(f)
-            p.drawText(r.adjusted(14, 10, -10, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, self.title)
+            p.drawText(r.adjusted(14, 10, -10, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, _tr(self.title))
             p.setPen(QtGui.QColor("#3d2733"))
             f.setPointSizeF(18)
             f.setBold(True)
             p.setFont(f)
             txt = "—" if self.now is None else f"{self.now:.0f} {self.unit}"
-            p.drawText(r.adjusted(14, 28, -10, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, txt)
+            p.drawText(r.adjusted(14, 28, -10, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, _tr(txt))
             pts = [(x["t"], x.get(self.key)) for x in self.hist if x.get(self.key) is not None]
             if len(pts) >= 2:
                 gr = QtCore.QRectF(r.left() + 12, r.top() + 64, r.width() - 24, r.height() - 76)

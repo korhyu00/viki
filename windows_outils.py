@@ -72,6 +72,28 @@ def terminal(lignes, titre="Viki", admin=False):
         return False
 
 
+def installer_ia(quoi, dossier, langue="fr", piper="", voix_piper=""):
+    """Installe une IA locale (images/musique, voix, manga-ocr, netteté) dans une fenêtre PowerShell visible,
+    sans droits administrateur : tout va dans %LOCALAPPDATA%\\Viki. -> True si la fenêtre s'est ouverte."""
+    import shutil
+    src = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "installer_windows.ps1"
+    if not src.exists():
+        src = Path(__file__).resolve().parent / "installer_windows.ps1"
+    base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Viki"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        dst = base / "installer_windows.ps1"
+        shutil.copy(src, dst)
+        args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(dst),
+                "-Quoi", quoi, "-Dossier", str(dossier), "-Langue", (langue or "fr")[:2]]
+        if piper and voix_piper:
+            args += ["-Piper", str(piper), "-VoixPiper", str(voix_piper)]
+        subprocess.Popen(args, creationflags=CREATE_NEW_CONSOLE)
+        return True
+    except Exception:
+        return False
+
+
 def ouvrir(cible):
     try:
         os.startfile(cible)
