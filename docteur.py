@@ -294,6 +294,14 @@ def reparations(pid, m=None):
         out.append(("Profil d'énergie équilibré (moins de chaleur)",
                     ["powerprofilesctl set balanced 2>/dev/null || echo 'powerprofilesctl absent'",
                      "powerprofilesctl get 2>/dev/null"], False))
+    if pid in ("materiel", "brutal"):
+        try:
+            import memoire_ram
+            cm, _ = memoire_ram.cmds_memtest()
+            if cm:
+                out.append(("Tester la mémoire (memtest86+ au redémarrage)", cm, False))
+        except Exception:
+            pass
     if pid == "noyau" and d == "arch":
         out.append(("Installer le noyau LTS (plus stable)", ["sudo pacman -S --needed linux-lts linux-lts-headers",
                                                              "echo 'Choisis « linux-lts » au prochain démarrage.'"], False))
@@ -703,7 +711,8 @@ class DocteurFenetre(QWidget):
         c, cl = _carte("🧰 Entretien")
         h = QHBoxLayout()
         for lib, att in (("🧹 Faire le ménage", "smart_clean"), ("💾 Sauvegarder", "open_backup"),
-                         ("⬆️ Mises à jour", "open_updates"), ("💽 Santé des disques", "disks_health")):
+                         ("⬆️ Mises à jour", "open_updates"), ("💽 Santé des disques", "disks_health"),
+                         ("🧩 Pilotes", "open_pilotes"), ("🧠 Ma RAM", "open_ram")):
             fn = getattr(comp, att, None)
             if fn and not (IS_WIN and att == "open_updates"):
                 b = QPushButton(tr(lib))
@@ -874,8 +883,10 @@ class DocteurFenetre(QWidget):
         if IS_WIN and W:
             ok = W.terminal(cmds, lib, admin=admin)
         elif gestionpc:
-            script = "; ".join(f"echo; echo '> {c.replace(chr(39), '')}'; {c}" for c in cmds)
-            ok = gestionpc.terminal(f"echo '── {lib.replace(chr(39), '')} ──'; {script}; echo; read -p 'Entrée pour fermer…' _")
+            import shlex
+            script = "\n".join(f"echo; echo {shlex.quote('> ' + c)}; {c}" for c in cmds)
+            ok = gestionpc.terminal(f"echo {shlex.quote('── ' + lib + ' ──')}\n{script}\necho; "
+                                    f"read -p {shlex.quote(tr('Entrée pour fermer…'))} _")
         if ok:
             self.comp.say("J'ai ouvert une fenêtre qui montre chaque étape. Elle peut te demander ton mot de passe.")
         else:

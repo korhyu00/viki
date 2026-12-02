@@ -61,6 +61,8 @@ EXTRA = [
     ("jeu_reste", "elle", "🎮", "Elle joue avec toi", "reste avec moi", "dire", False, None),
     ("jeu_aide", "elle", "🆘", "Aide quand tu bloques en jeu", "aide-moi, je suis bloqué au boss", "dire", False, None),
     ("docteur", "pc", "🩺", "Pourquoi mon PC plante", "pourquoi mon pc plante", "dire", False, None),
+    ("ram", "pc", "🧠", "Vérifier mes barrettes de RAM", "vérifie ma ram", "dire", False, None),
+    ("pilotes", "pc", "🧩", "Mes pilotes (libres ou non, le meilleur pour moi)", "mes pilotes", "dire", False, None),
     ("debit", "pc", "📶", "Mesurer mon débit", "teste mon débit", "dire", False, None),
     ("connexion", "pc", "🌐", "Réparer ma connexion", "teste ma connexion", "dire", False, None),
     ("manger_ens", "elle", "🍜", "Manger ensemble", "on mange", "dire", False, None),

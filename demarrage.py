@@ -201,7 +201,7 @@ class Wizard(QDialog):
                  True),
                 ("chatty", _tr("💬 Qu'elle papote de temps en temps"), self.cfg.get("chatty", True) and
                  not (ram and ram < 8)),
-                ("ronds_toujours", _tr("🔵 Ses raccourcis toujours visibles à côté d'elle"), True),
+                ("ronds_toujours", _tr("🔵 Ses raccourcis toujours visibles à côté d'elle"), False),
                 ("astuce_jour", _tr("💡 Une astuce par jour pour découvrir ce qu'elle sait faire"),
                  self.cfg.get("astuce_jour", True)),
                 ("ouvrir_ia", _tr("🧠 Choisir son cerveau tout de suite — conseillé ici : {}").format(cerveau),

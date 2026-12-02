@@ -47,6 +47,7 @@ import urllib.parse
 import difflib
 import hashlib
 import shlex
+import signal
 import zipfile
 import urllib.request
 import wave
@@ -300,6 +301,14 @@ try:
 except Exception:
     docteur = None
 try:
+    import memoire_ram                  # 🧠 les barrettes de RAM et leurs erreurs
+except Exception:
+    memoire_ram = None
+try:
+    import pilotes                      # 🧩 gestionnaire de pilotes (libres / non libres, le meilleur pour toi)
+except Exception:
+    pilotes = None
+try:
     import sessions                     # 📅 chaque ouverture / fermeture / plantage, pour s'en souvenir
 except Exception:
     sessions = None
@@ -481,7 +490,23 @@ PROFIL = re.sub(r"[^\w\-]", "", os.environ.get("COMPAGNON_PROFIL", ""))   # pers
 GUEST = bool(PROFIL)
 CONFIG_DIR = BASE_CONFIG_DIR / "invites" / PROFIL if GUEST else BASE_CONFIG_DIR
 CONFIG_FILE = CONFIG_DIR / "config.json"
-OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+def url_ollama(brut=None):
+    """L'adresse d'Ollama, même quand OLLAMA_HOST vaut « 0.0.0.0 », « :11434 » ou n'a pas de « http:// »."""
+    brut = (os.environ.get("OLLAMA_HOST", "") if brut is None else brut).strip().rstrip("/")
+    if not brut:
+        return "http://127.0.0.1:11434"
+    if "://" not in brut:
+        brut = "http://" + brut
+    m = re.match(r"(https?)://(\[[^\]]*\]|[^/:]*)(?::(\d+))?(/.*)?$", brut)
+    if not m:
+        return "http://127.0.0.1:11434"
+    sch, hote, port, chemin = m.group(1), m.group(2), m.group(3), m.group(4) or ""
+    if hote in ("", "0.0.0.0", "[::]", "localhost", "[::1]"):  # « écoute partout » : on lui parle en local
+        hote = "127.0.0.1"
+    return f"{sch}://{hote}:{port or ('443' if sch == 'https' else '11434')}{chemin}"
+
+
+OLLAMA_URL = url_ollama()
 if ia_api:
     ia_api.SETTINGS_FILE = BASE_CONFIG_DIR / "ia_en_ligne.json"
 if mails:
@@ -1043,6 +1068,9 @@ def load_config():
         except Exception:
             parle = {"fr", "en"}
         cfg["langue"] = code if code in parle else "en"
+    if not cfg.get("ronds_v9"):                # raccourcis : seulement quand on clique sur elle (une fois)
+        cfg["ronds_v9"] = True
+        cfg["ronds_affichage"] = "clic"
     if not cfg.get("ronds_v8"):                # 🎮 le rond des jeux à la place de celui du curseur ; le Salon reste
         cfg["ronds_v8"] = cfg["ronds_v7"] = True
         r = list(cfg.get("ronds") or [])
@@ -4190,8 +4218,27 @@ def ollama_local_exe():
     return None
 
 
-def start_ollama_local():
-    """Démarre le serveur Ollama s'il est installé mais pas lancé."""
+def ollama_magasins():
+    """Les dossiers où des modèles Ollama sont rangés sur ce PC -> [(dossier, nombre de modèles)] (le plus rempli d'abord).
+    Le service système (Arch, script officiel) et Ollama lancé par l'utilisateur ne rangent pas au même endroit."""
+    cands = [os.environ.get("OLLAMA_MODELS", ""), str(Path.home() / ".ollama" / "models"), "/var/lib/ollama",
+             "/var/lib/ollama/.ollama/models", "/var/lib/ollama/models", "/usr/share/ollama/.ollama/models"]
+    if IS_WIN:
+        cands = [os.environ.get("OLLAMA_MODELS", ""), str(Path.home() / ".ollama" / "models")]
+    out = []
+    for c in dict.fromkeys(x for x in cands if x):
+        man = Path(c) / "manifests"
+        try:
+            n = sum(1 for f in man.rglob("*") if f.is_file())
+        except Exception:
+            continue
+        if n and os.access(Path(c) / "blobs", os.R_OK | os.X_OK):
+            out.append((c, n))
+    return sorted(out, key=lambda x: -x[1])
+
+
+def start_ollama_local(magasin=None):
+    """Démarre le serveur Ollama s'il est installé mais pas lancé (avec le dossier de modèles le plus rempli)."""
     if IS_WIN:
         return start_ollama_windows()
     exe = ollama_local_exe()
@@ -4203,7 +4250,18 @@ def start_ollama_local():
         env = dict(os.environ, OLLAMA_VULKAN=os.environ.get("OLLAMA_VULKAN", "1"))   # cartes AMD / Intel
         for k in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH"):       # ne pas lui passer ceux de l'AppImage
             env.pop(k, None)
-        subprocess.Popen([str(exe), "serve"], stdout=log, stderr=log, env=env, start_new_session=True)
+        if os.environ.get("COMPAGNON_ORIG_LD"):
+            env["LD_LIBRARY_PATH"] = os.environ["COMPAGNON_ORIG_LD"]
+        if "OLLAMA_HOST" in env:                                         # le serveur, lui, accepte « 0.0.0.0 »
+            pass
+        mag = magasin or (None if os.environ.get("OLLAMA_MODELS") else next(iter(ollama_magasins()), (None,))[0])
+        if mag:
+            env["OLLAMA_MODELS"] = mag
+        p = subprocess.Popen([str(exe), "serve"], stdout=log, stderr=log, env=env, start_new_session=True)
+        try:
+            (CONFIG_DIR / "ollama.pid").write_text(str(p.pid))
+        except Exception:
+            pass
         return True
     except Exception as e:
         print("Ollama :", e, file=sys.stderr)
@@ -7466,7 +7524,8 @@ class Companion(QWidget):
             self.next_music_move = now + REACT_LEN.get(self.react[0], 1.8) + random.uniform(0.2, 1.5)
         # s'endort quand on la laisse seule longtemps
         if (self.cfg.get("sleepy") and not self.sleeping and not self._talking(now)
-                and not self.bubble_text and now - self.last_interaction > 20 * 60):
+                and not self.bubble_text and now - self.last_interaction > 20 * 60
+                and now - self.__dict__.get("_spectateur_m", -1e9) > 90):      # pas devant un film avec toi
             self.sleeping = True
         # inclinaison quand on la traîne
         target = max(-7.0, min(7.0, -self.drag_vx * 0.35))
@@ -8972,10 +9031,27 @@ class Companion(QWidget):
             conf = ia_api.conf_from()
             self.bridge.ollama_status.emit(ia_api.ready(conf), conf["modele"])
             return
+        global OLLAMA_URL
         try:
-            with urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=2) as r:
-                models = [m["name"] for m in json.load(r).get("models", [])]
+            models, err = None, None
+            for url in dict.fromkeys([OLLAMA_URL, url_ollama(self.cfg.get("ollama_url", "")) if
+                                      self.cfg.get("ollama_url") else OLLAMA_URL, "http://127.0.0.1:11434"]):
+                try:
+                    with urllib.request.urlopen(url + "/api/tags", timeout=5) as r:
+                        models = [m["name"] for m in json.load(r).get("models", [])]
+                    if url != OLLAMA_URL:
+                        log_info(f"Ollama trouvé sur {url} (au lieu de {OLLAMA_URL})")
+                        OLLAMA_URL = url
+                    break
+                except Exception as e:
+                    err = e
+            if models is None:
+                raise err or RuntimeError("Ollama introuvable")
             self.ollama_running = True
+            self._ollama_vu = time.time()
+            if not models and retry is not None and self._ollama_bon_magasin():
+                time.sleep(1)
+                return self._check_ollama(retry=None)
             if not models:
                 self.ollama_models = []
                 self.bridge.ollama_status.emit(False, "")
@@ -8985,8 +9061,7 @@ class Companion(QWidget):
             model = want if want in models else models[0]
             self.bridge.ollama_status.emit(True, model)
         except Exception:
-            if retry and start_ollama_local():     # installé mais pas lancé : on le démarre
-                time.sleep(6)
+            if retry and self._ollama_reveiller(30):     # installé mais pas lancé : on le démarre et on l'attend
                 return self._check_ollama(retry=False)
             self.ollama_running = False
             self.bridge.ollama_status.emit(False, "")
@@ -10691,6 +10766,17 @@ class Companion(QWidget):
                                   r"combien de (plantages|fois (ca|le pc|mon pc) a plante)", _sans_accents(text.lower())):
             QTimer.singleShot(0, self.resume_sessions)
             return True
+        if re.search(r"ollama", text.lower()) and re.search(
+                r"trouve pas|trouves pas|marche pas|fonctionne pas|repond pas|diagnostic|pourquoi|introuvable|"
+                r"can.?t find|not working", _sans_accents(text.lower())):
+            QTimer.singleShot(0, self.diagnostic_ollama)
+            return True
+        if memoire_ram and memoire_ram.commande(_sans_accents(text.lower())):
+            QTimer.singleShot(0, self.open_ram)
+            return True
+        if pilotes and pilotes.commande(_sans_accents(text.lower())):
+            QTimer.singleShot(0, self.open_pilotes)
+            return True
         if docteur and docteur.commande(_sans_accents(text.lower())):
             QTimer.singleShot(0, self.open_docteur)
             return True
@@ -12317,6 +12403,10 @@ class Companion(QWidget):
                     ("💾 Sauvegarder", lambda: self.open_backup(start=True)),
                     ("🛡️ Vérifier la sécurité", lambda: self._local_command("vérifie la sécurité de mon pc")),
                     ("💽 Santé des disques", self.disks_health)]
+            if pilotes:
+                acts.append(("🧩 Mes pilotes", self.open_pilotes))
+            if memoire_ram:
+                acts.append(("🧠 Ma RAM", self.open_ram))
             if not IS_WIN:
                 acts.insert(3, ("⬆️ Mises à jour", self.open_updates))
             self._drop_menu("🩺 Ton PC", acts)
@@ -17237,6 +17327,9 @@ class Companion(QWidget):
                     cur_idle = time.monotonic() - self._cursor[1]
                     idle = cerveau.idle_seconds(cur_idle)
                     locked = cerveau.screen_locked() if idle > 60 else False
+                    if B.cat == "video" and not locked:     # devant un film on ne touche à rien : on est là quand même
+                        idle = min(idle, 60)
+                        self._spectateur_m = time.monotonic()
                     ev = B.presence_tick(idle, locked)
                     if ev:
                         self.bridge.bg_done.emit(self._on_presence, ev)
@@ -19235,7 +19328,194 @@ class Companion(QWidget):
     def _ia_err(self, e):
         if self.ia_remote():
             return ia_api.explain_error(e)
+        genre = self._ollama_panne(e)
+        if genre == "eteint":
+            return ("Ollama ne répond pas et je n'ai pas réussi à le relancer. Relance-le "
+                    "(sous Linux : systemctl restart ollama), puis réessaie")
+        if genre == "lent":
+            return ("le modèle met trop de temps à répondre, même un plus petit. "
+                    "Ferme les programmes gourmands ou installe un modèle plus léger (qwen3:1.7b)")
+        if isinstance(e, RuntimeError) and str(e):
+            return str(e)[:260]
         return "Ollama ne répond pas"
+
+    @staticmethod
+    def _ollama_panne(e):
+        """Le genre de panne : eteint (pas de serveur), lent (délai dépassé), modele (le modèle plante / absent)."""
+        txt = f"{type(e).__name__} {e} {getattr(e, 'reason', '')}".lower()
+        if re.search(r"timed? ?out|timeout", txt):
+            return "lent"
+        if re.search(r"refused|connection reset|remotedisconnected|errno 111|errno 104|"
+                     r"no connection could be made|connexion refus|name or service|10061", txt):
+            return "eteint"
+        if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError):
+            return "eteint"
+        return "modele"
+
+    def _ollama_reveiller(self, attente=25):
+        """Ollama ne répond plus : on le relance et on attend qu'il soit prêt. True s'il répond."""
+        def vivant():
+            try:
+                with urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=2):
+                    return True
+            except Exception:
+                return False
+        if vivant():
+            return True
+        if not start_ollama_local():
+            return False
+        fin = time.monotonic() + attente
+        while time.monotonic() < fin:
+            time.sleep(1.0)
+            if vivant():
+                log_info("Ollama ne répondait plus : je l'ai relancé")
+                return True
+        return False
+
+    def _ollama_bon_magasin(self):
+        """Ollama marche mais ne voit aucun modèle, alors que des modèles sont rangés ailleurs sur le PC :
+        si c'est NOTRE serveur qui tourne, on le relance sur le bon dossier. -> True si relancé."""
+        mags = ollama_magasins()
+        if not mags or IS_WIN:                          # (sous Windows, os.kill(pid, 0) arrêterait le programme)
+            return False
+        try:
+            pid = int((CONFIG_DIR / "ollama.pid").read_text().strip())
+            os.kill(pid, 0)
+        except Exception:
+            return False                                # ce n'est pas le nôtre (service système) : on n'y touche pas
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:
+            return False
+        for _ in range(20):
+            time.sleep(0.5)
+            try:
+                os.kill(pid, 0)
+            except Exception:
+                break
+        log_info(f"Ollama ne voyait aucun modèle : je le relance sur {mags[0][0]} ({mags[0][1]} modèle(s))")
+        return start_ollama_local(mags[0][0]) and self._ollama_reveiller(30)
+
+    def diagnostic_ollama(self):
+        """Pourquoi elle ne trouve pas Ollama : tout ce qu'elle vérifie, en clair."""
+        def work():
+            L = []
+            exe = ollama_local_exe()
+            L.append(("✅ " if exe else "❌ ") + (f"Programme Ollama : {exe}" if exe else "Programme Ollama : introuvable"))
+            hv = os.environ.get("OLLAMA_HOST", "")
+            L.append(f"ℹ️ OLLAMA_HOST = « {hv} »" if hv else "ℹ️ OLLAMA_HOST n'est pas réglé (normal)")
+            L.append(f"ℹ️ Adresse utilisée : {OLLAMA_URL}")
+            if not IS_WIN and shutil.which("systemctl"):
+                for args, nom in ((["systemctl", "is-active", "ollama"], "service système"),
+                                  (["systemctl", "--user", "is-active", "ollama"], "service utilisateur")):
+                    try:
+                        etat = subprocess.run(args, capture_output=True, text=True, timeout=4).stdout.strip()
+                    except Exception:
+                        etat = "?"
+                    if etat and etat not in ("inactive", "unknown", "?") or nom == "service système":
+                        L.append(("✅ " if etat == "active" else "⚠️ ") + f"Ollama ({nom}) : {etat or '?'}")
+            import socket
+            hote = re.sub(r"^https?://", "", OLLAMA_URL).split("/")[0]
+            h, _, p = hote.rpartition(":")
+            try:
+                socket.create_connection((h.strip("[]"), int(p)), 3).close()
+                L.append(f"✅ Le port {p} répond")
+                port_ok = True
+            except Exception as e:
+                L.append(f"❌ Rien n'écoute sur {h}:{p} ({str(e)[:60]})")
+                port_ok = False
+            try:
+                with urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=8) as r:
+                    noms = [m["name"] for m in json.load(r).get("models", [])]
+                L.append(f"✅ Ollama répond : {len(noms)} modèle(s)" + (f" ({', '.join(noms[:6])})" if noms else ""))
+                if not noms:
+                    L.append("⚠️ Aucun modèle installé dans CET Ollama. Si tu en as téléchargé, c'était peut-être avec "
+                             "un autre Ollama (service système ↔ le tien). Retélécharge-en un depuis le menu Modèle.")
+            except Exception as e:
+                L.append(f"❌ L'API ne répond pas : {str(e)[:120]}")
+                if port_ok:
+                    L.append("⚠️ Quelque chose écoute sur le port mais ce n'est pas Ollama (ou il démarre encore).")
+            mags = ollama_magasins()
+            if mags:
+                L.append("📦 Modèles rangés sur ce PC : " + " ; ".join(f"{d} ({n})" for d, n in mags))
+            else:
+                L.append("📦 Je ne trouve aucun dossier de modèles lisible (ou aucun modèle téléchargé).")
+            try:
+                log = (CONFIG_DIR / "ollama.log").read_text(errors="ignore").strip().splitlines()[-6:]
+                if log:
+                    L.append("")
+                    L.append("Dernières lignes du journal d'Ollama lancé par moi :")
+                    L += ["  " + l[-160:] for l in log]
+            except Exception:
+                pass
+            return "\n".join(L)
+
+        def done(txt):
+            if isinstance(txt, Exception):
+                txt = str(txt)
+            if i18n:
+                txt = "\n".join(i18n.tr(l) if l.strip() and not l.startswith("  ") else l for l in txt.splitlines())
+            self._show_text("🔧 Ollama", txt)
+            self.recheck_ollama()
+            self.say("Voilà tout ce que je vérifie pour trouver Ollama. Les lignes en ❌ disent ce qui coince.")
+        self._bg(work, done)
+
+    def _modeles_discussion_installes(self):
+        """[(nom, taille)] des modèles installés qui savent discuter."""
+        try:
+            with urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=4) as r:
+                lst = [(m["name"], int(m.get("size") or 0)) for m in json.load(r).get("models", [])]
+        except Exception:
+            return []
+        return [(n, t) for n, t in lst if not (manga and manga.is_translator_model(n)) and not re.search(
+            r"embed|whisper|tts|rerank|guard|vl\b|llava|vision|ocr|flux|stable|sdxl|moondream|minicpm-v", n, re.I)]
+
+    def _ollama_secours(self, e, modele, essai, cerveau=True):
+        """Un appel à Ollama a échoué. -> le modèle à réessayer, ou None pour abandonner.
+        1er échec : on relance Ollama / on libère la mémoire et on réessaie le même modèle.
+        S'il échoue encore (« vraiment »), on passe à un autre modèle installé, plus léger si possible,
+        et il devient son cerveau (elle le dit)."""
+        if self.ia_remote() or essai >= 3:
+            return None
+        genre = self._ollama_panne(e)
+        log_info(f"Ollama ({modele}) essai {essai + 1} : {genre} — {str(e)[:200]}")
+        if genre == "eteint":
+            return modele if essai == 0 and self._ollama_reveiller() else None
+        ko = self.__dict__.setdefault("_modeles_ko", set())
+        introuvable = bool(re.search(r"not found|n'est pas install|no such", str(e), re.I))
+        if essai == 0 and not introuvable:
+            if genre == "lent":
+                self._ollama_liberer(modele)       # place pour lui ; il a sûrement fini de se charger entre-temps
+            return modele
+        ko.add(modele)
+        dispo = [(n, t) for n, t in self._modeles_discussion_installes() if n not in ko]
+        if not dispo:
+            return None
+        taille = dict(self._modeles_discussion_installes()).get(modele, 0)
+        plus_petits = sorted([d for d in dispo if not taille or d[1] < taille], key=lambda d: -d[1])
+        # le plus gros parmi les plus légers (garder de l'intelligence) ; sinon le plus léger de tous
+        autre = (plus_petits[0] if plus_petits else sorted(dispo, key=lambda d: d[1])[0])[0]
+        if cerveau and self.cfg.get("ollama_auto_change", True) and modele == self.cfg.get("ollama_model"):
+            self.bridge.bg_done.emit(self._modele_change_secours, (modele, autre, genre, introuvable))
+        return autre
+
+    def _modele_change_secours(self, res):
+        ancien, nouveau, genre, introuvable = res
+        if self.cfg.get("ollama_model") != ancien:
+            return
+        self.cfg["ollama_model_avant"] = ancien
+        self.cfg["ollama_model"] = nouveau
+        save_config(self.cfg)
+        pourquoi = ("il n'est plus installé" if introuvable else "il était trop lent pour ton PC" if genre == "lent"
+                    else "il plantait")
+        self.say(f"« {ancien} » ne marchait pas ({pourquoi}), alors je suis passée sur « {nouveau} ». "
+                 "Tu peux remettre l'autre dans le menu Modèle.")
+        try:
+            if self.chat_win:
+                self.chat_win.refresh()
+            self._rebuild_menus()
+        except Exception:
+            pass
 
     THINKERS = r"^(qwen3|qwq|deepseek-r1|gpt-oss|magistral|phi4-reasoning|cogito|smollm3)"
 
@@ -19710,8 +19990,17 @@ class Companion(QWidget):
                     "keep_alive": self._keep_alive() if not model else "10m"}
             if json_mode:
                 body["format"] = "json"
-            with self._ollama_open(body, timeout) as r:
-                txt = json.load(r)["message"]["content"]
+            essai = 0
+            while True:
+                try:
+                    with self._ollama_open(body, timeout) as r:
+                        txt = json.load(r)["message"]["content"]
+                    break
+                except Exception as e:
+                    autre = self._ollama_secours(e, body["model"], essai, cerveau=not model)
+                    if not autre:
+                        raise
+                    body["model"], essai = autre, essai + 1
         return re.sub(r"<think>.*?</think>", "", txt or "", flags=re.S).strip()
 
     def llm_json(self, messages, timeout=120):
@@ -19725,7 +20014,17 @@ class Companion(QWidget):
         if self.ia_remote():
             yield from ia_api.stream(ia_api.conf_from(), payload["messages"])
             return
-        with self._ollama_open(payload, 180) as r:
+        payload, essai = dict(payload), 0
+        while True:
+            try:
+                r = self._ollama_open(payload, 180)
+                break
+            except Exception as e:
+                autre = self._ollama_secours(e, payload["model"], essai)
+                if not autre:
+                    raise
+                payload["model"], essai = autre, essai + 1
+        with r:
             for line in r:
                 if not line.strip():
                     continue
@@ -21248,23 +21547,34 @@ class Companion(QWidget):
             return
         if self.__dict__.get("_jeu_compagnie") and mono - self.__dict__.get("_jeu_vu_m", mono) > 600:
             self._jeu_compagnie = False                      # le jeu est fini depuis un moment
+        video = B.cat == "video"
+        if video:
+            self._spectateur_m = mono
+            if self.sleeping and not self.fs_hidden:        # un film commence : elle se réveille pour regarder
+                self.sleeping = False
         if not self.cfg.get("commente_ecran", True) or B.cat not in ("video", "web"):
             self._regard_titre = None
             return
         t, site = regard.commentable(B.title)
         if not t:
+            if video and not self.fs_hidden and mono - self.__dict__.get("_regard_vu_video", -1e9) > 15 * 60:
+                self._regard_vu_video = mono                 # titre inconnu : elle regarde quand même avec toi
+                self._idle_anim(mono, "regarde")
             return
         vu = self.__dict__.get("_regard_titre")
         if not vu or vu[0] != t:                            # nouveau titre : on attend qu'il reste un peu
             self._regard_titre = (t, mono, False)
+            if video and not self.fs_hidden and not self.sleeping:
+                self._idle_anim(mono, "regarde")            # elle tourne les yeux vers ta vidéo
             return
         if vu[2] or mono - vu[1] < 45:
             return
-        ecart = 20 * 60 if B.cat == "video" else 45 * 60
-        if mono - self.__dict__.get("_regard_dit", -1e9) < ecart or random.random() > 0.5:
+        ecart = 8 * 60 if video else 45 * 60
+        if mono - self.__dict__.get("_regard_dit", -1e9) < ecart or (not video and random.random() > 0.5):
             return
+        absent = mono - self.last_interaction > 10 * 60 and not video   # devant un film, on ne touche à rien
         if self.fs_hidden or self.sleeping or self.bubble_text or self.concentree() \
-                or mono - self.last_interaction > 10 * 60 or not self.auto("regard"):
+                or absent or not self.auto("regard"):
             return
         self._regard_titre = (t, vu[1], True)
         self._regard_dit = mono
@@ -21338,6 +21648,28 @@ class Companion(QWidget):
                  else f"Aujourd'hui, tu m'as ouverte {n} fois.")
 
     # =========================================================== 🩺 le docteur du PC
+    def open_ram(self):
+        if not memoire_ram:
+            return self.say("La vérification de la RAM n'est pas disponible.")
+        w = self.__dict__.get("ram_win")
+        if w is None or not w.isVisible():
+            w = self.ram_win = memoire_ram.RamFenetre(self)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        self.say("Je regarde tes barrettes de RAM et les erreurs que le système a notées.")
+
+    def open_pilotes(self):
+        if not pilotes:
+            return self.say("Le gestionnaire de pilotes n'est pas disponible.")
+        w = self.__dict__.get("pilotes_win")
+        if w is None or not w.isVisible():
+            w = self.pilotes_win = pilotes.PilotesFenetre(self)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        self.say("Je regarde ton matériel et les pilotes qui vont avec. Le ⭐ montre le meilleur pour toi.")
+
     def open_docteur(self, crash=None, muet=False):
         if not docteur:
             return
@@ -21866,7 +22198,7 @@ class Companion(QWidget):
         if act or self.fs_hidden or self.sleeping or self.bubble_text or self.concentree() or jeu \
                 or (getattr(self, "brain", None) and self.brain.quiet()):
             return
-        present = mono - self.last_interaction < 10 * 60
+        present = mono - self.last_interaction < 10 * 60 or mono - self.__dict__.get("_spectateur_m", -1e9) < 90
         if not present:
             return
         dits = self.cfg.setdefault("copine_dit", {})
@@ -21952,7 +22284,7 @@ class Companion(QWidget):
         g = self.__dict__.get("_guirlande")
         if g is None:
             g = self._guirlande = saisons.Guirlande()
-        g.montrer(minutes or float(self.cfg.get("guirlande_minutes", 1)))
+        g.montrer(minutes or float(self.cfg.get("guirlande_minutes", 0.5)))   # 30 secondes
 
     def cacher_guirlande(self):
         g = self.__dict__.get("_guirlande")
@@ -22064,7 +22396,7 @@ class Companion(QWidget):
         # ✨ la guirlande (décembre → Épiphanie) et 🎃 la citrouille (Halloween)
         if saisons:
             veut = fete and self.cfg.get("guirlande", True) and self.cfg.get("effets_ecran", True) and p in ("avent", "noel")
-            if veut and self.cfg.get("guirlande_jour") != aujourd:   # ✨ une fois par jour (même si Viki redémarre), 1 minute
+            if veut and self.cfg.get("guirlande_jour") != aujourd:   # ✨ une fois par jour (même si Viki redémarre), 30 secondes
                 self.cfg["guirlande_jour"] = aujourd
                 self.montrer_guirlande()
             g = self.__dict__.get("_guirlande")
@@ -24055,6 +24387,18 @@ class Companion(QWidget):
             self._gestion_tick()
         except Exception:
             log_error("gestion")
+        try:                                          # Ollama pas trouvé : on revérifie tout seul chaque minute
+            if not self.ollama_ok and not self.ia_remote() and not self.__dict__.get("_ollama_cherche"):
+                self._ollama_cherche = True
+
+                def chercher():
+                    try:
+                        self._check_ollama(retry=False)
+                    finally:
+                        self._ollama_cherche = False
+                threading.Thread(target=chercher, daemon=True).start()
+        except Exception:
+            log_error("ollama")
         try:
             self._debit_tick()
         except Exception:
@@ -24086,7 +24430,8 @@ class Companion(QWidget):
         # s'endort plus vite tard le soir
         hour = datetime.datetime.now().hour
         if (self.cfg.get("sleepy") and not self.sleeping and (hour >= 23 or hour < 6)
-                and mono - self.last_interaction > 5 * 60 and not self.bubble_text):
+                and mono - self.last_interaction > 5 * 60 and not self.bubble_text
+                and mono - self.__dict__.get("_spectateur_m", -1e9) > 90):
             self.sleeping = True
         if extras and not GUEST:
             self._check_focus()

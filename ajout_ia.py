@@ -20,9 +20,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+OLLAMA_URL = os.environ.get("OLLAMA_HOST", "").strip().rstrip("/") or "http://127.0.0.1:11434"
 if not OLLAMA_URL.startswith("http"):
     OLLAMA_URL = "http://" + OLLAMA_URL
+OLLAMA_URL = re.sub(r"://(0\.0\.0\.0|\[::\]|localhost)(?=[:/]|$)", "://127.0.0.1", OLLAMA_URL)
+if not re.search(r"://[^/]*:\d+", OLLAMA_URL):
+    OLLAMA_URL += ":11434"
 
 LIENS = {
     "cerveau": ("Hugging Face — modèles GGUF", "https://huggingface.co/models?library=gguf&sort=trending"),

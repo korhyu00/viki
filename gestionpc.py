@@ -12,6 +12,8 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -423,12 +425,40 @@ def update_command():
     return cmd + '; echo; read -p "Mise à jour terminée. Entrée pour fermer…"'
 
 
+def _script_terminal(cmd):
+    """Écrit les commandes dans un petit script (aucun souci d'apostrophes ou de guillemets) -> chemin."""
+    import tempfile
+    try:
+        d = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / "viki-terminal"
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
+        for vieux in d.glob("*.sh"):               # le ménage des anciens scripts
+            try:
+                if time.time() - vieux.stat().st_mtime > 86400:
+                    vieux.unlink()
+            except Exception:
+                pass
+        f = d / f"viki-{os.getpid()}-{int(time.time() * 1000)}.sh"
+        f.write_text("#!/bin/bash\n" + cmd + "\n")
+        os.chmod(f, 0o700)
+        return str(f)
+    except Exception:
+        return ""
+
+
 def terminal(cmd):
+    """Ouvre un terminal visible qui lance cmd (du bash). Si un terminal s'ouvre puis échoue tout de suite,
+    on essaie le suivant. -> True si un terminal a été trouvé."""
     env = dict(os.environ)
-    for k in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "PYTHONNOUSERSITE"):
+    for k in ("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE",
+              "COMPAGNON_PORTABLE", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML2_IMPORT_PATH"):
         env.pop(k, None)
+    if env.get("WAYLAND_DISPLAY") and env.get("QT_QPA_PLATFORM") == "xcb":
+        env.pop("QT_QPA_PLATFORM", None)             # mis par Viki pour elle-même, pas pour le terminal
     if os.environ.get("COMPAGNON_ORIG_LD"):
         env["LD_LIBRARY_PATH"] = os.environ["COMPAGNON_ORIG_LD"]
+    fichier = _script_terminal(cmd)
+    lance = ["bash", fichier] if fichier else ["bash", "-c", cmd]
     try:
         import paquets
         flat, which = paquets.dans_flatpak(), paquets.which
@@ -446,14 +476,33 @@ def terminal(cmd):
         if k in bur:
             liste.sort(key=lambda t: t[0] != nom)
             break
-    for t in liste:
-        if which(t[0]):
-            argv = t + ["bash", "-c", cmd]
+    dispo = [t for t in liste if which(t[0])]
+    if not dispo:
+        return False
+
+    def essayer():
+        for t in dispo:
+            argv = t + lance
             if flat:                                       # depuis un Flatpak : sur le vrai système
                 argv = ["flatpak-spawn", "--host"] + argv
-            subprocess.Popen(argv, env=env, start_new_session=True)
-            return True
-    return False
+            try:
+                p = subprocess.Popen(argv, env=env, start_new_session=True, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.PIPE)
+            except Exception:
+                continue
+            try:
+                code = p.wait(timeout=2.5)             # encore ouvert après 2,5 s : c'est bon
+            except subprocess.TimeoutExpired:
+                return
+            if code == 0:                             # gnome-terminal & co rendent la main tout de suite
+                return
+            try:
+                err = (p.stderr.read() or b"").decode("utf-8", "ignore")[-300:]
+            except Exception:
+                err = ""
+            print(f"terminal {t[0]} a échoué ({code}) : {err}", file=sys.stderr)
+    threading.Thread(target=essayer, daemon=True).start()
+    return True
 
 
 # ------------------------------------------------------------------ santé des disques (UDisks, sans root)

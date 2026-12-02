@@ -18,7 +18,9 @@ PRIVE = re.compile(r"(navigation privée|private browsing|incognito|inprivate|ba
                    r"instagram|mot de passe|password|bitwarden|keepass|connexion|login|sign in|se connecter|"
                    r"médecin|doctolib|santé|porn|xxx|nsfw|onlyfans|hentai|r18|sexe|sex\b|nude|nu\b)", re.I)
 GENERIQUE = re.compile(r"^(nouvel onglet|new tab|youtube|accueil|home|page d'accueil|start page|untitled|sans titre|"
-                       r"google|recherche google|twitch|netflix|crunchyroll)$", re.I)
+                       r"google|recherche google|twitch|netflix|crunchyroll|vlc media player|vlc|mpv|haruna|celluloid|"
+                       r"vidéos|videos|smplayer|media player|lecteur multimédia|films et tv|potplayer|mpc-hc|clapper|"
+                       r"showtime|totem|dragon player|kodi)$", re.I)
 
 VIDEO_MODELES = ["Oh, « {t} » ! Ça a l'air bien.", "« {t} »… Je regarde avec toi !",
                  "Tu regardes « {t} » ? Tu me raconteras !", "Hmm, « {t} », intéressant !"]
@@ -49,9 +51,36 @@ def _sa(t):
     return "".join(c for c in unicodedata.normalize("NFD", t or "") if unicodedata.category(c) != "Mn").lower()
 
 
+LECTEURS = r"\s*[-—–|:]\s*(vlc media player|vlc|mpv|haruna|celluloid|vidéos|videos|totem|smplayer|dragon player|" \
+           r"clapper|showtime|parole( media player)?|kaffeine|mplayer|qmplayer2?|media player classic|mpc-hc|mpc-be|" \
+           r"potplayer|lecteur multimédia|media player|lecteur windows media|windows media player|films et tv|" \
+           r"films & tv|kmplayer|gom player|5kplayer|hypnotix|freetube|stremio|jellyfin media player)\s*$"
+ETIQUETTES = r"\b(2160p|1080p|720p|480p|4k|uhd|hdr10?\+?|dv|x26[45]|h\.?26[45]|hevc|av1|10bit|web-?dl|webrip|bluray|" \
+             r"brrip|bdrip|dvdrip|hdtv|remux|aac|ac3|dts|ddp?5\.1|multi|vostfr|truefrench|french|vff|vf|proper|repack)\b.*$"
+
+
+def nom_video(t):
+    """« Mon.Film.2019.1080p.WEB-DL.x264-GRP.mkv » -> « Mon Film 2019 »."""
+    t = re.sub(r"\.(mkv|mp4|avi|mov|webm|m4v|wmv|flv|ts|mpg|mpeg|ogv)$", "", t.strip(), flags=re.I)
+    t = re.sub(r"\[[^\]]*\]|\{[^}]*\}", " ", t)                   # [groupe] {tags}
+    if t.count(".") >= 2 or t.count("_") >= 2:
+        t = re.sub(r"[._]+", " ", t)
+    t = re.sub(ETIQUETTES, "", t, flags=re.I)
+    t = re.sub(r"\s*-\s*[A-Za-z0-9]+$", "", t) if re.search(r"-[A-Z0-9]{2,}$", t) else t
+    t = re.sub(r"\s{2,}", " ", t).strip(" -_.")
+    if t.count("(") > t.count(")"):
+        t += ")"
+    return re.sub(r"\(\s*\)", "", t).strip()
+
+
 def titre_propre(titre):
     """« (3) Chat mignon - YouTube — Mozilla Firefox » -> (« Chat mignon », « YouTube »)."""
     t = re.sub(NAVIGATEURS, "", titre or "", flags=re.I).strip()
+    lecteur = re.search(LECTEURS, t, re.I)
+    if lecteur or re.search(r"\.(mkv|mp4|avi|mov|webm|m4v|wmv)\s*$", t, re.I):
+        t = nom_video(re.sub(LECTEURS, "", t, flags=re.I))
+        if re.fullmatch(LECTEURS.replace("\\s*[-—–|:]\\s*", "^\\s*"), titre or "", re.I):
+            return "", ""
     t = re.sub(r"^\(\d+\)\s*", "", t)                     # (3) notifications
     site = ""
     for k, nom in SITES:

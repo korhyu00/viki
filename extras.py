@@ -744,7 +744,12 @@ APP_CATS = {
                 "pycharm", "idea", "clion", "zed", "sublime", "gedit", "okular", "texstudio", "obsidian", "logseq"),
     "creation": ("krita", "gimp", "blender", "inkscape", "kdenlive", "darktable", "godot", "audacity", "lmms",
                  "ardour", "obs"),
-    "video": ("vlc", "mpv", "haruna", "celluloid", "totem", "smplayer", "jellyfin", "kodi"),
+    "video": ("vlc", "mpv", "haruna", "celluloid", "totem", "smplayer", "jellyfin", "kodi", "dragonplayer", "dragon",
+              "clapper", "showtime", "parole", "kaffeine", "xplayer", "mplayer", "qmplay", "stremio", "plex",
+              "freetube", "hypnotix", "videos", "io.github.celluloid", "org.gnome.totem",
+              # Windows (nom du programme)
+              "mpc-hc", "mpc-be", "potplayer", "wmplayer", "microsoft.media.player", "video.ui", "kmplayer",
+              "gom", "5kplayer", "daumpotplayer", "bsplayer", "mpc-qt"),
     "discussion": ("discord", "vesktop", "telegram", "signal", "element", "teams", "slack", "thunderbird"),
     "jeu": ("steam_app", "gamescope", "minecraft", "lutris", "heroic", "retroarch", "dolphin-emu", "pcsx2",
             "yuzu", "ryujinx", "osu"),

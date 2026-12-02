@@ -85,6 +85,9 @@ echo "=== 7/7 Assemblage"
 cat > "$APPDIR/AppRun" <<'RUN'
 #!/bin/bash
 HERE="$(dirname "$(readlink -f "$0")")"
+if [ -z "$DISPLAY" ] && [ -n "$WAYLAND_DISPLAY" ]; then
+    export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland}"  # pas de XWayland (Hyprland, Sway…) : Wayland direct
+fi
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"      # fenêtre sans bord transparente : XWayland
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 COMPAGNON_PORTABLE=1
 export COMPAGNON_ORIG_LD="${LD_LIBRARY_PATH:-}"            # rendu tel quel aux programmes externes

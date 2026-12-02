@@ -276,7 +276,13 @@ def lancer(cmds, titre="Réparer la connexion"):
             return False
     try:
         import gestionpc
-        script = "; ".join(f"echo; echo '> {c.replace(chr(39), '')}'; {c}" for c in cmds)
-        return gestionpc.terminal(f"echo '── {titre} ──'; {script}; echo; read -p 'Entrée pour fermer…' _")
+        import shlex
+        script = "\n".join(f"echo; echo {shlex.quote('> ' + c)}; {c}" for c in cmds)
+        try:
+            from i18n import tr as _tr
+            fin = shlex.quote(_tr("Entrée pour fermer…"))
+        except Exception:
+            fin = shlex.quote("Entrée pour fermer…")
+        return gestionpc.terminal(f"echo {shlex.quote('── ' + titre + ' ──')}\n{script}\necho; read -p {fin} _")
     except Exception:
         return False
