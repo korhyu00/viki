@@ -19,6 +19,10 @@ from urllib.parse import unquote
 
 LIVRE_EXT = (".epub", ".pdf", ".txt", ".md", ".docx", ".odt", ".fb2", ".html", ".htm")
 STATE_FILE = None          # fixé par compagnon.py : ~/.config/viki/lecture.json
+LANGUES_TRAD = [("fr", "Français"), ("en", "English"), ("es", "Español"), ("de", "Deutsch"), ("it", "Italiano"),
+                ("pt", "Português"), ("ru", "Русский"), ("ja", "日本語"), ("zh", "中文"), ("hi", "हिन्दी")]
+NOMS_FR = {"fr": "français", "en": "anglais", "es": "espagnol", "de": "allemand", "it": "italien", "pt": "portugais",
+           "ru": "russe", "ja": "japonais", "zh": "chinois", "hi": "hindi"}
 
 
 # ------------------------------------------------------------------ découpage
@@ -245,6 +249,8 @@ def make_window(comp):
 
     class Bridge(QObject):
         loaded = pyqtSignal(object)
+        traduit = pyqtSignal(object)
+        progres = pyqtSignal(str)
 
     class Reader(QWidget):
         def __init__(self):
@@ -265,6 +271,11 @@ def make_window(comp):
             self.lock = threading.Lock()
             self.bridge = Bridge()
             self.bridge.loaded.connect(self._loaded)
+            self.bridge.traduit.connect(self._traduit)
+            self.bridge.progres.connect(lambda t: self.status.setText(t))
+            self.trad = ""                # langue de traduction affichée ("" = le texte original)
+            self.trad_paras = {}          # chapitre -> paragraphes traduits
+            self.trad_en_cours = set()
             self.setWindowTitle("📖 Mode lecture — " + comp.char.get("name", "Viki"))
             self.resize(980, 680)
             self.setStyleSheet("QWidget { background: #fffafc; color: #3d2733; font-size: 13px; }"
@@ -285,6 +296,10 @@ def make_window(comp):
             self.lib_btn = QPushButton("📚 Mes livres")
             self.lib_btn.clicked.connect(self._library_menu)
             top.addWidget(self.lib_btn)
+            self.trad_btn = QPushButton("🌍 Traduire")
+            self.trad_btn.setToolTip("Traduire le livre, chapitre par chapitre (avec ton IA, sur ton PC)")
+            self.trad_btn.clicked.connect(self._trad_menu)
+            top.addWidget(self.trad_btn)
             ob = QPushButton("📂 Ouvrir un livre…")
             ob.clicked.connect(lambda: self.open_book())
             top.addWidget(ob)
@@ -407,6 +422,97 @@ def make_window(comp):
             if autoplay:
                 QTimer.singleShot(1500, self.play)
 
+        # ---------- 🌍 traduction
+        def _trad_menu(self):
+            m = QMenu(self)
+            if not self.book:
+                m.addAction("Ouvre d'abord un livre", lambda: self.open_book())
+            else:
+                for code, nom in LANGUES_TRAD:
+                    a = m.addAction(("✔ " if code == self.trad else "") + "→ " + nom,
+                                    lambda _=False, c=code: self.traduire(c))
+                if self.trad:
+                    m.addSeparator()
+                    m.addAction("📄 Revenir au texte original", lambda: self.traduire(""))
+            m.exec(self.trad_btn.mapToGlobal(self.trad_btn.rect().bottomLeft()))
+
+        def traduire(self, lang):
+            if lang and not (self.comp.ollama_ok or self.comp.ia_remote()):
+                self.comp.recheck_ollama()
+                return self.comp.say_from("sans_ia")
+            if lang != self.trad:
+                self.trad_paras = {}
+            self.trad = lang
+            self.trad_btn.setText("🌍 " + dict(LANGUES_TRAD).get(lang, "Traduire") if lang else "🌍 Traduire")
+            if lang:
+                self.comp.say("Je traduis le livre, chapitre par chapitre. Le premier arrive dans un instant !")
+            self.goto_chapter(self.chap, self.idx if not lang else 0, play=False)
+
+        def _trad_fichier(self, c, lang):
+            import hashlib
+            base = Path(STATE_FILE).parent if STATE_FILE else Path.home() / ".config" / "viki"
+            h = hashlib.sha1(self.path.encode("utf-8")).hexdigest()[:16]
+            return base / "traductions_livres" / f"{h}_{c}_{lang}.json"
+
+        def _trad_chap(self, c):
+            lang = self.trad
+            if (c, lang) in self.trad_en_cours:
+                return
+            f = self._trad_fichier(c, lang)
+            try:
+                self.trad_paras[c] = json.loads(f.read_text(encoding="utf-8"))
+                return
+            except Exception:
+                pass
+            self.trad_en_cours.add((c, lang))
+            paras = list(self.book["chapitres"][c][1])
+            nom = NOMS_FR.get(lang, lang)
+            comp = self.comp
+
+            def work():
+                out, morceau, n = [], [], 0
+                paquets = []
+                for p in paras:
+                    morceau.append(p)
+                    n += len(p)
+                    if n > 1800:
+                        paquets.append(morceau)
+                        morceau, n = [], 0
+                if morceau:
+                    paquets.append(morceau)
+                modele = comp.tools_model()
+                try:
+                    for i, pq in enumerate(paquets):
+                        self.bridge.progres.emit(f"🌍 Traduction… {int(100 * i / max(1, len(paquets)))} %")
+                        msg = [{"role": "user", "content":
+                                f"Traduis ce passage de livre en {nom}. Garde le style, le ton et les dialogues. "
+                                "Garde exactement les mêmes paragraphes, séparés par une ligne vide. Réponds "
+                                "uniquement avec la traduction.\n\n" + "\n\n".join(pq)}]
+                        txt = comp.llm_model(modele, msg, timeout=600) if modele else comp.llm(msg, timeout=600)
+                        res = [x.strip() for x in re.split(r"\n\s*\n", txt or "") if x.strip()]
+                        out += res or pq
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+                    self.bridge.traduit.emit((c, lang, out))
+                except Exception as e:
+                    self.bridge.traduit.emit((c, lang, e))
+            threading.Thread(target=work, daemon=True).start()
+
+        def _traduit(self, r):
+            c, lang, out = r
+            self.trad_en_cours.discard((c, lang))
+            self.status.setText("")
+            if isinstance(out, Exception):
+                return self.comp.say(f"Je n'arrive pas à traduire ce chapitre : {str(out)[:100]}")
+            if lang != self.trad:
+                return
+            self.trad_paras[c] = out
+            if c == self.chap:
+                self.goto_chapter(c, 0, play=False)
+                self.comp.say("Voilà le chapitre traduit ! Clique sur Lire pour que je te le lise.")
+            if c + 1 < len(self.book["chapitres"]) and c + 1 not in self.trad_paras:
+                self._trad_chap(c + 1)                    # le suivant se prépare pendant que tu lis
+
         def _library_menu(self):
             m = QMenu(self)
             books = recent_books()
@@ -447,6 +553,11 @@ def make_window(comp):
             self.pause()
             self.chap = c
             title, paras = self.book["chapitres"][c]
+            if self.trad:
+                if c in self.trad_paras:
+                    paras = self.trad_paras[c]
+                else:
+                    self._trad_chap(c)
             text, self.sents = "", []
             for pi, p in enumerate(paras):
                 if text:

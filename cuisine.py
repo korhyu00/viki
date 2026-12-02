@@ -1,11 +1,13 @@
 """🍽️ La cuisine de Viki : une fenêtre à côté d'elle avec la recette en images (ingrédients, étapes illustrées,
 minuteurs), le planning des repas de la semaine et la liste de courses qui en découle.
 Tout reste sur le PC : les recettes sont dans ce fichier et dans quotidien.py, le planning dans la config."""
+import datetime
+import math
 import random
 import re
 import unicodedata
 
-from PyQt6.QtCore import QObject, QPoint, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout,
@@ -186,6 +188,75 @@ REPAS_SPORT = [
      "Oméga-3 et protéines complètes : idéal pour bien récupérer."),
 ]
 SPORT_NOMS = {r[0] for r in REPAS_SPORT}
+
+# 🥗 valeurs pour 100 g : (kcal, protéines, glucides, lipides) + poids d'une unité, d'une poignée, d'une c. à soupe,
+# d'une c. à café, et le poids par défaut quand rien n'est précisé. (Valeurs moyennes, pour une estimation.)
+NUTRI = {
+    "blanc de poulet": (110, 23, 0, 1.5, 150, 0, 0, 0, 150), "riz": (350, 7, 78, 0.6, 0, 0, 15, 5, 80),
+    "brocoli": (34, 2.8, 7, 0.4, 300, 80, 0, 0, 80), "sauce soja": (53, 8, 5, 0, 0, 0, 15, 5, 15),
+    "sésame": (570, 18, 23, 50, 0, 0, 9, 3, 5), "flocons d'avoine": (370, 13, 60, 7, 0, 30, 10, 3, 50),
+    "lait": (46, 3.3, 4.8, 1.6, 0, 0, 15, 5, 200), "banane": (90, 1.1, 23, 0.3, 120, 0, 0, 0, 120),
+    "beurre de cacahuète": (600, 25, 20, 50, 0, 0, 16, 5, 16), "fromage blanc": (75, 7.5, 4, 3, 0, 0, 30, 10, 150),
+    "œuf": (140, 12.5, 0.7, 10, 55, 0, 0, 0, 55), "épinards": (23, 2.9, 3.6, 0.4, 0, 30, 0, 0, 30),
+    "feta": (260, 14, 4, 21, 0, 0, 15, 5, 40), "pain complet": (250, 9, 45, 3, 35, 0, 0, 0, 35),
+    "pâtes complètes": (350, 13, 64, 2.5, 0, 0, 0, 0, 80), "thon": (115, 25, 0, 1, 100, 0, 0, 0, 100),
+    "tomate": (18, 0.9, 3.9, 0.2, 120, 0, 0, 0, 120), "maïs": (80, 2.5, 15, 1.2, 0, 0, 15, 5, 50),
+    "huile d'olive": (900, 0, 0, 100, 0, 0, 10, 4, 10), "citron": (30, 1, 9, 0.3, 60, 0, 0, 0, 20),
+    "fruits rouges": (45, 1, 9, 0.4, 0, 60, 0, 0, 60), "muesli": (370, 10, 64, 6, 0, 40, 12, 4, 40),
+    "miel": (320, 0.3, 80, 0, 0, 0, 20, 7, 7), "patate douce": (86, 1.6, 20, 0.1, 250, 0, 0, 0, 250),
+    "avocat": (160, 2, 9, 15, 200, 0, 0, 0, 100), "paprika": (0, 0, 0, 0, 0, 0, 0, 0, 0),
+    "tofu": (145, 15, 3, 8.5, 0, 0, 0, 0, 150), "légumes surgelés": (35, 2, 6, 0.3, 0, 0, 0, 0, 150),
+    "nouilles": (360, 12, 72, 2, 75, 0, 0, 0, 75), "saumon": (200, 20, 0, 13, 125, 0, 0, 0, 125),
+    "quinoa": (370, 14, 64, 6, 0, 0, 0, 0, 70), "haricots verts": (31, 1.8, 7, 0.2, 0, 80, 0, 0, 80),
+}
+
+
+def _poids(ingr, v):
+    """Grammes d'un ingrédient (« 2 c. à soupe de … », « 1 poignée de … », « 3 œufs », « 1/2 avocat »…)."""
+    t = ingr.lower()
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(g|ml)\b", t)
+    if m:
+        return float(m.group(1).replace(",", "."))
+    m = re.match(r"\s*(\d+)\s*/\s*(\d+)", t) or re.match(r"\s*(\d+(?:[.,]\d+)?)", t)
+    n = (float(m.group(1)) / float(m.group(2)) if m and m.lastindex == 2 else float(m.group(1).replace(",", "."))) \
+        if m else 1.0
+    unite, poignee, cas, cac, defaut = v[4:9]
+    if "c. à soupe" in t and cas:
+        return n * cas
+    if "c. à café" in t and cac:
+        return n * cac
+    if "poignée" in t and poignee:
+        return n * poignee
+    if m and unite:
+        return n * unite
+    return defaut
+
+
+def nutrition(r):
+    """Estimation pour 1 part : {kcal, proteines, glucides, lipides} ; None si un ingrédient est inconnu."""
+    tot = [0.0, 0.0, 0.0, 0.0]
+    for ingr in r[3]:
+        low = ingr.lower().replace("oeuf", "œuf")
+        cles = [k for k in NUTRI if k in low]
+        if not cles:
+            if re.search(r"huile.*citron", low):
+                cles = ["huile d'olive"]
+            else:
+                return None
+        k = max(cles, key=len)
+        v = NUTRI[k]
+        g = _poids(low, v)
+        for i in range(4):
+            tot[i] += v[i] * g / 100.0
+    return {"kcal": round(tot[0] / 10) * 10, "proteines": round(tot[1]), "glucides": round(tot[2]),
+            "lipides": round(tot[3])}
+
+
+def moment_sport(r):
+    """« avant », « apres » ou « collation » (pour le bandeau de couleur)."""
+    if r[5].lower().startswith("avant"):
+        return "avant"
+    return "collation" if r[0] in COLLATIONS else "apres"
 COLLATIONS = {"Porridge banane et beurre de cacahuète", "Smoothie récup' banane et avoine",
               "Fromage blanc, fruits et muesli"}
 
@@ -593,6 +664,299 @@ QCheckBox { color: #2e1624; }
 """
 
 
+# ------------------------------------------------------------ 🍽️ la fiche : l'assiette dessinée
+MOMENTS_SPORT = {"avant": ("Avant le sport", "#0c447c", "#e6f1fb", "#378add"),
+                 "apres": ("Après le sport", "#085041", "#e1f5ee", "#1d9e75"),
+                 "collation": ("Collation", "#633806", "#faeeda", "#ef9f27")}
+
+
+class Assiette(QWidget):
+    """Le haut de la fiche : un bandeau de couleur, une assiette avec les ingrédients (ou la photo du plat)."""
+
+    def __init__(self, r):
+        super().__init__()
+        self.r = r
+        self.photo = None
+        self.setMinimumHeight(170)
+        self.setMaximumHeight(190)
+        if sport(r):
+            lab, self.fg, self.fond, self.bord = MOMENTS_SPORT[moment_sport(r)]
+            self.badge = tr(lab)
+        else:
+            self.fg, self.fond, self.bord = "#633806", "#faeeda", "#fac775"
+            h = datetime.datetime.now().hour
+            self.badge = tr("Idée du soir") if h >= 15 else tr("Idée du midi") if h >= 10 else tr("Idée du matin")
+        self.emojis = []
+        for x in r[3]:
+            e = emoji_de(x)
+            if e and e not in self.emojis:
+                self.emojis.append(e)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        chemin = QPainterPath()
+        chemin.addRoundedRect(QRectF(0, 0, w, h), 16, 16)
+        p.setClipPath(chemin)
+        p.fillRect(QRectF(0, 0, w, h), QColor(self.fond))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 70))                 # quelques ronds décoratifs
+        for cx, cy, rr in ((0.12, 0.85, 40), (0.9, 0.2, 34), (0.82, 0.92, 22), (0.2, 0.15, 16)):
+            p.drawEllipse(QPointF(w * cx, h * cy), rr, rr)
+        cx, cy, R = w / 2, h / 2 + 6, min(h * 0.42, w * 0.3)
+        p.setBrush(QColor(0, 0, 0, 30))
+        p.drawEllipse(QPointF(cx + 3, cy + 6), R, R)
+        p.setBrush(QColor(self.bord))
+        p.drawEllipse(QPointF(cx, cy), R, R)
+        p.setBrush(QColor("#ffffff"))
+        p.drawEllipse(QPointF(cx, cy), R * 0.82, R * 0.82)
+        if self.photo is not None and not self.photo.isNull():
+            rond = QPainterPath()
+            rond.addEllipse(QPointF(cx, cy), R * 0.8, R * 0.8)
+            p.save()
+            p.setClipPath(rond)
+            pm = self.photo.scaled(int(R * 1.6), int(R * 1.6), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                   Qt.TransformationMode.SmoothTransformation)
+            p.drawPixmap(int(cx - pm.width() / 2), int(cy - pm.height() / 2), pm)
+            p.restore()
+        else:
+            f = QFont()
+            em = self.emojis[:6] or ["🍽️"]
+            f.setPixelSize(int(R * (0.5 if len(em) == 1 else 0.36)))
+            p.setFont(f)
+            p.setPen(QColor("#000000"))
+            for k, e in enumerate(em):
+                if len(em) == 1:
+                    x, y = cx, cy
+                else:
+                    a = -math.pi / 2 + 2 * math.pi * k / len(em)
+                    x, y = cx + math.cos(a) * R * 0.42, cy + math.sin(a) * R * 0.42
+                p.drawText(QRectF(x - R * 0.3, y - R * 0.3, R * 0.6, R * 0.6), Qt.AlignmentFlag.AlignCenter, e)
+        f = QFont()
+        f.setPixelSize(12)
+        f.setBold(True)
+        p.setFont(f)
+        tw = p.fontMetrics().horizontalAdvance(self.badge) + 22
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self.fg) if sport(self.r) else QColor("#ffffff"))
+        p.drawRoundedRect(QRectF(12, 12, tw, 24), 12, 12)
+        p.setPen(QColor(self.fond) if sport(self.r) else QColor(self.fg))
+        p.drawText(QRectF(12, 12, tw, 24), Qt.AlignmentFlag.AlignCenter, self.badge)
+
+
+def puce(texte, fond="#f6e7ee", fg="#4a2f3d"):
+    l = QLabel(texte)
+    l.setStyleSheet(f"background:{fond}; color:{fg}; border-radius:11px; padding:3px 10px; font-size:9.5pt;")
+    l.setProperty("sans_theme", True)
+    return l
+
+
+def carte_nutrition(n):
+    """Les 4 tuiles (kcal, protéines, glucides, lipides) et la barre de répartition."""
+    cadre = QFrame()
+    cadre.setObjectName("carte")
+    v = QVBoxLayout(cadre)
+    v.setContentsMargins(12, 10, 12, 10)
+    t = QLabel(tr("Nutrition"))
+    t.setStyleSheet("font-weight:700;")
+    v.addWidget(t)
+    g = QHBoxLayout()
+    for val, lab, fond, fg in ((f"{n['kcal']}", tr("kcal"), "#f1efe8", "#444441"),
+                               (f"{n['proteines']} g", tr("protéines"), "#faece7", "#712b13"),
+                               (f"{n['glucides']} g", tr("glucides"), "#faeeda", "#633806"),
+                               (f"{n['lipides']} g", tr("lipides"), "#eeedfe", "#3c3489")):
+        tuile = QLabel(f"<div style='font-size:14pt; font-weight:700'>{val}</div><div style='font-size:9pt'>{lab}</div>")
+        tuile.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tuile.setStyleSheet(f"background:{fond}; color:{fg}; border-radius:10px; padding:6px;")
+        tuile.setProperty("sans_theme", True)
+        g.addWidget(tuile)
+    v.addLayout(g)
+    barre = QWidget()
+    barre.setFixedHeight(10)
+    tot = max(1, n["proteines"] * 4 + n["glucides"] * 4 + n["lipides"] * 9)
+    parts = [(n["proteines"] * 4 / tot, "#d85a30"), (n["glucides"] * 4 / tot, "#ef9f27"), (n["lipides"] * 9 / tot, "#7f77dd")]
+
+    def peindre(_e, b=barre):
+        p = QPainter(b)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        x = 0.0
+        chemin = QPainterPath()
+        chemin.addRoundedRect(QRectF(0, 0, b.width(), b.height()), 5, 5)
+        p.setClipPath(chemin)
+        for f, c in parts:
+            p.fillRect(QRectF(x, 0, b.width() * f, b.height()), QColor(c))
+            x += b.width() * f
+    barre.paintEvent = peindre
+    v.addWidget(barre)
+    note = QLabel(tr("Estimation pour 1 part, d'après les ingrédients."))
+    note.setStyleSheet("color:#9b8a93; font-size:8.5pt;")
+    v.addWidget(note)
+    return cadre
+
+
+class MinuteurRond(QWidget):
+    """Le minuteur du mode cuisine : un anneau qui se vide."""
+
+    def __init__(self, fini):
+        super().__init__()
+        self.setFixedSize(150, 150)
+        self.total = self.reste = 0
+        self.marche = False
+        self.fini = fini
+        self.t = QTimer(self, interval=1000, timeout=self._tic)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tr("Clique pour lancer ou mettre en pause"))
+
+    def regler(self, minutes):
+        self.t.stop()
+        self.marche = False
+        self.total = self.reste = int(minutes * 60)
+        self.setVisible(bool(minutes))
+        self.update()
+
+    def basculer(self):
+        if not self.total:
+            return
+        if self.reste <= 0:
+            self.reste = self.total
+        self.marche = not self.marche
+        self.t.start() if self.marche else self.t.stop()
+        self.update()
+
+    def _tic(self):
+        self.reste -= 1
+        if self.reste <= 0:
+            self.reste = 0
+            self.t.stop()
+            self.marche = False
+            self.fini()
+        self.update()
+
+    def mousePressEvent(self, _e):
+        self.basculer()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(12, 12, self.width() - 24, self.height() - 24)
+        p.setPen(QPen(QColor("#f5c4b3"), 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawEllipse(r)
+        if self.total:
+            p.setPen(QPen(QColor("#d85a30"), 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(r, 90 * 16, int(-360 * 16 * self.reste / self.total))
+        f = QFont()
+        f.setPixelSize(30)
+        f.setBold(True)
+        p.setFont(f)
+        texte = self.palette().color(self.foregroundRole())
+        p.setPen(texte)
+        m, s_ = divmod(max(0, self.reste), 60)
+        p.drawText(r.adjusted(0, -10, 0, -10), Qt.AlignmentFlag.AlignCenter, f"{m}:{s_:02d}")
+        f.setPixelSize(12)
+        f.setBold(False)
+        p.setFont(f)
+        texte.setAlpha(170)
+        p.setPen(texte)
+        p.drawText(r.adjusted(0, 34, 0, 34), Qt.AlignmentFlag.AlignCenter,
+                   tr("pause") if self.marche else tr("lancer ▶") if self.reste else tr("fini !"))
+
+
+class ModeCuisine(QWidget):
+    """👩‍🍳 Une étape à la fois, en grand, avec minuteur et lecture à voix haute. « suivant » à la voix."""
+
+    def __init__(self, cuisine, r):
+        super().__init__(None, Qt.WindowType.Window)
+        self.cui, self.r, self.i = cuisine, r, 0
+        self.setObjectName("cuisine")
+        self.setStyleSheet(CSS)
+        self.setWindowTitle("👩‍🍳 " + tr(r[0]))
+        self.resize(620, 420)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(18, 14, 18, 16)
+        self.prog = QHBoxLayout()
+        self.segs = []
+        for _ in r[4]:
+            s_ = QFrame()
+            s_.setFixedHeight(6)
+            s_.setProperty("sans_theme", True)
+            self.prog.addWidget(s_)
+            self.segs.append(s_)
+        v.addLayout(self.prog)
+        self.num = QLabel()
+        self.num.setStyleSheet("color:#7a5a68;")
+        v.addWidget(self.num)
+        h = QHBoxLayout()
+        self.min = MinuteurRond(self._minuteur_fini)
+        h.addWidget(self.min, 0, Qt.AlignmentFlag.AlignTop)
+        self.texte = QLabel()
+        self.texte.setWordWrap(True)
+        f = self.texte.font()
+        f.setPointSize(f.pointSize() + 7)
+        f.setBold(True)
+        self.texte.setFont(f)
+        h.addWidget(self.texte, 1)
+        v.addLayout(h, 1)
+        b = QHBoxLayout()
+        self.b_ret = QPushButton("← " + tr("Retour"))
+        self.b_ret.clicked.connect(lambda: self.aller(self.i - 1))
+        b.addWidget(self.b_ret)
+        br = QPushButton("🔊 " + tr("Relire"))
+        br.clicked.connect(self.lire)
+        b.addWidget(br)
+        b.addStretch(1)
+        self.b_suiv = QPushButton()
+        self.b_suiv.setObjectName("main")
+        self.b_suiv.setMinimumHeight(40)
+        self.b_suiv.clicked.connect(lambda: self.aller(self.i + 1))
+        b.addWidget(self.b_suiv)
+        v.addLayout(b)
+        astuce = QLabel(tr("Les mains prises ? Dis-moi « suivant », « précédent » ou « répète »."))
+        astuce.setStyleSheet("color:#9b8a93; font-size:9pt;")
+        v.addWidget(astuce)
+        self.aller(0)
+
+    def aller(self, i):
+        if i >= len(self.r[4]):
+            self.cui.comp.say("Bon appétit ! 😋")
+            return self.close()
+        self.i = max(0, i)
+        e = tr(self.r[4][self.i])
+        self.texte.setText(e)
+        self.num.setText(tr("Étape") + f" {self.i + 1} / {len(self.r[4])}")
+        for k, s_ in enumerate(self.segs):
+            s_.setStyleSheet("background:%s; border-radius:3px;" % ("#1d9e75" if k < self.i else "#d85a30"
+                                                                     if k == self.i else "#e7d8e0"))
+        self.min.regler(minutes_dans(self.r[4][self.i]) or 0)
+        self.b_ret.setEnabled(self.i > 0)
+        self.b_suiv.setText(tr("Étape suivante") + " →" if self.i < len(self.r[4]) - 1 else "✔ " + tr("Terminé"))
+        self.lire()
+
+    def lire(self):
+        self.cui.comp.say(f"{self.i + 1}. " + tr(self.r[4][self.i]))
+
+    def _minuteur_fini(self):
+        self.cui.comp.say(tr("Le minuteur est fini ! On passe à la suite ?"))
+        try:
+            self.cui.comp._notify("⏱ " + tr(self.r[0]), tr("Le minuteur est fini !"))
+        except Exception:
+            pass
+
+    def commande(self, ta):
+        """« suivant », « précédent », « répète »… -> True si c'était pour moi."""
+        if re.fullmatch(r"(etape )?suivante?|apres|ensuite|next( step)?|c'?est fait|ok suivant", ta):
+            self.aller(self.i + 1)
+        elif re.fullmatch(r"(etape )?precedente?|retour|avant|back|previous", ta):
+            self.aller(self.i - 1)
+        elif re.fullmatch(r"repete|relis|encore|redis|repeat|again", ta):
+            self.lire()
+        elif re.fullmatch(r"(lance|demarre|start) (le )?(minuteur|chrono|timer)|minuteur|go", ta):
+            self.min.basculer()
+        else:
+            return False
+        return True
+
+
 def _vider(lay):
     while lay.count():
         it = lay.takeAt(0)
@@ -736,6 +1100,16 @@ class Cuisine(QWidget):
         _vider(self.cl)
         nom, mins, budget, ingr, etapes, pourquoi = r
         n = int(self.d.get("personnes", 1) or 1)
+        self.assiette = Assiette(r)                      # 🍽️ l'assiette (la photo du plat s'y pose si elle arrive)
+        self.cl.addWidget(self.assiette)
+        self.l_photo = QLabel()
+        self.l_photo.hide()
+        self.l_source = QLabel()
+        self.l_source.setStyleSheet("color:#9b8a93; font-size:8pt;")
+        self.l_source.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.l_source.hide()
+        self.cl.addWidget(self.l_source)
+        self._photo(nom)
         t = QLabel(tr(nom))
         f = t.font()
         f.setPointSize(f.pointSize() + 7)
@@ -743,62 +1117,70 @@ class Cuisine(QWidget):
         t.setFont(f)
         t.setWordWrap(True)
         self.cl.addWidget(t)
-        self.l_photo = QLabel()
-        self.l_photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.l_photo.hide()
-        self.cl.addWidget(self.l_photo)
-        self.l_source = QLabel()
-        self.l_source.setStyleSheet("color:#9b8a93; font-size:8pt;")
-        self.l_source.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.l_source.hide()
-        self.cl.addWidget(self.l_source)
-        self._photo(nom)
-        infos = f"⏱ {mins} min   ·   💶 {budget} " + tr("la part") + (f"   ·   🌱 {tr('végétarien')}" if vegetarien(r) else "") + (f"   ·   💪 {tr('spécial sport')}" if sport(r) else "")
-        li = QLabel(infos)
-        li.setStyleSheet("color:#6f5563;")
-        self.cl.addWidget(li)
+        puces = QHBoxLayout()
+        puces.setSpacing(6)
+        puces.addWidget(puce(f"⏱ {mins} min"))
+        puces.addWidget(puce(f"💶 {budget} " + tr("la part")))
+        if vegetarien(r):
+            puces.addWidget(puce("🌱 " + tr("végétarien"), "#eaf3de", "#27500a"))
+        if sport(r):
+            lab, fg, fond, _b = MOMENTS_SPORT[moment_sport(r)]
+            puces.addWidget(puce("💪 " + tr(lab), fond, fg))
+        puces.addStretch(1)
+        self.cl.addLayout(puces)
+        # 👩‍🍳 cuisiner, en grand
         h = QHBoxLayout()
-        h.addWidget(QLabel(tr("Pour")))
+        bcu = QPushButton("👩‍🍳 " + tr("Cuisiner, étape par étape"))
+        bcu.setObjectName("main")
+        bcu.setMinimumHeight(40)
+        bcu.clicked.connect(self.cuisiner)
+        h.addWidget(bcu, 1)
+        fav = r[0] in self.d.get("favoris", [])
+        bf = QPushButton("❤️" if fav else "🤍")
+        bf.setToolTip(tr("Favori"))
+        bf.clicked.connect(self._favori)
+        h.addWidget(bf)
+        bs = QPushButton("📅")
+        bs.setToolTip(tr("À ma semaine"))
+        bs.clicked.connect(lambda: self._menu_semaine(bs))
+        h.addWidget(bs)
+        self.cl.addLayout(h)
+        if sport(r):
+            nu = nutrition(r)
+            if nu:
+                self.cl.addWidget(carte_nutrition(nu))
+        # ingrédients : à cocher (ce qui n'est pas coché part dans la liste de courses)
+        cadre = QFrame()
+        cadre.setObjectName("carte")
+        g = QGridLayout(cadre)
+        g.setContentsMargins(12, 10, 12, 12)
+        haut = QHBoxLayout()
+        titre = QLabel(tr("Ingrédients"))
+        titre.setStyleSheet("font-weight:700;")
+        haut.addWidget(titre)
+        haut.addStretch(1)
+        haut.addWidget(QLabel(tr("Pour")))
         sp = QSpinBox()
         sp.setRange(1, 12)
         sp.setValue(n)
         sp.setSuffix(tr(" pers."))
         sp.valueChanged.connect(self._personnes)
-        h.addWidget(sp)
-        h.addStretch(1)
-        fav = r[0] in self.d.get("favoris", [])
-        bf = QPushButton(tr("❤️ Favori") if fav else tr("🤍 Favori"))
-        bf.clicked.connect(self._favori)
-        h.addWidget(bf)
-        bs = QPushButton(tr("📅 À ma semaine"))
-        bs.clicked.connect(lambda: self._menu_semaine(bs))
-        h.addWidget(bs)
-        self.cl.addLayout(h)
-        # ingrédients en images
-        cadre = QFrame()
-        cadre.setObjectName("carte")
-        g = QGridLayout(cadre)
-        g.setContentsMargins(12, 10, 12, 12)
-        titre = QLabel(tr("Ingrédients"))
-        titre.setStyleSheet("font-weight:700;")
-        g.addWidget(titre, 0, 0, 1, 2)
+        haut.addWidget(sp)
+        g.addLayout(haut, 0, 0, 1, 2)
+        info = QLabel(tr("Coche ce que tu as déjà :"))
+        info.setStyleSheet("color:#7a5a68; font-size:9pt;")
+        g.addWidget(info, 1, 0, 1, 2)
+        self.coches = []
         for k, x in enumerate(ingr):
-            e = QLabel(emoji_de(x))
-            fe = e.font()
-            fe.setPointSize(fe.pointSize() + 9)
-            e.setFont(fe)
-            e.setFixedWidth(40)
-            e.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lab = QLabel(mettre_a_l_echelle(x, n, tr(x)))
-            lab.setWordWrap(True)
-            row, col = 1 + k // 2, (k % 2) * 2
-            g.addWidget(e, row, col)
-            g.addWidget(lab, row, col + 1)
+            cb = QCheckBox(f"{emoji_de(x)}  " + mettre_a_l_echelle(x, n, tr(x)))
+            cb.setStyleSheet("QCheckBox { padding: 3px; }")
+            g.addWidget(cb, 2 + k // 2, k % 2)
+            self.coches.append((cb, x))
+        g.setColumnStretch(0, 1)
         g.setColumnStretch(1, 1)
-        g.setColumnStretch(3, 1)
-        bc = QPushButton(tr("🛒 Ajouter les ingrédients aux courses"))
+        bc = QPushButton(tr("🛒 Ajouter ce qui manque aux courses"))
         bc.clicked.connect(self._recette_aux_courses)
-        g.addWidget(bc, 2 + (len(ingr) - 1) // 2, 0, 1, 4)
+        g.addWidget(bc, 3 + (len(ingr) - 1) // 2, 0, 1, 2)
         self.cl.addWidget(cadre)
         # étapes illustrées
         h = QHBoxLayout()
@@ -807,7 +1189,6 @@ class Cuisine(QWidget):
         h.addWidget(lt)
         h.addStretch(1)
         bl = QPushButton(tr("🔊 Me la lire, étape par étape"))
-        bl.setObjectName("main")
         bl.clicked.connect(self.lire_suivante)
         self.b_lire = bl
         h.addWidget(bl)
@@ -887,6 +1268,17 @@ class Cuisine(QWidget):
         pm = QPixmap(chemin)
         if pm.isNull():
             return
+        a = getattr(self, "assiette", None)
+        if a is not None:
+            try:
+                a.photo = pm
+                a.update()
+                if source:
+                    self.l_source.setText(tr("Photo :") + " " + source + " " + tr("(illustration, le plat peut varier)"))
+                    self.l_source.show()
+                return
+            except RuntimeError:
+                pass
         w = max(200, self.corps.width() - 30)
         pm = pm.scaled(w, 240, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
         if pm.height() > 240 or pm.width() > w:
@@ -932,6 +1324,19 @@ class Cuisine(QWidget):
         except Exception:
             pass
 
+    def cuisiner(self):
+        if not self.recette:
+            return
+        m = getattr(self, "mode_cuisine", None)
+        if m is not None:
+            try:
+                m.close()
+            except RuntimeError:
+                pass
+        self.mode_cuisine = ModeCuisine(self, self.recette)
+        self.mode_cuisine.show()
+        self.mode_cuisine.raise_()
+
     def lire_suivante(self):
         """Mode cuisine : elle lit une étape à chaque clic et la met en avant."""
         if not self.recette:
@@ -951,7 +1356,11 @@ class Cuisine(QWidget):
         self.comp.say(f"{self.etape_lue + 1}. " + tr(etapes[self.etape_lue]))
 
     def _recette_aux_courses(self):
-        items = [tr(nom_article(x)) for x in self.recette[3]]
+        coches = getattr(self, "coches", None)
+        brut = [x for cb, x in coches if not cb.isChecked()] if coches else self.recette[3]
+        if not brut:
+            return self.comp.say("Tu as déjà tout ! Il n'y a plus qu'à cuisiner. 👩‍🍳")
+        items = [tr(nom_article(x)) for x in brut]
         try:
             self.comp._notes_cmd("courses_add", [x for x in items if x])
         except Exception:

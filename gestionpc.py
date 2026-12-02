@@ -553,8 +553,50 @@ def scan_smart_clean(stop=None):
                     res["Photos en double"].append((str(f), f.stat().st_size, f"copie de {files[0].name}"))
     except Exception:
         pass
-    for k in res:
-        res[k].sort(key=lambda x: -x[1])
+    # 📦 gros fichiers oubliés (plus de 1 Go, pas ouverts depuis 2 mois), hors vidéos déjà listées
+    res["Gros fichiers oubliés (plus de 1 Go)"] = []
+    deja = {x[0] for x in res["Grosses vidéos jamais regardées"]}
+    for d in _dirs("Documents", "Téléchargements", "Downloads", "Bureau", "Desktop", "Vidéos", "Videos"):
+        for root, dirs, files in os.walk(d):
+            dirs[:] = [x for x in dirs if not x.startswith(".") and x not in ("node_modules", "__pycache__")]
+            if stop and stop():
+                return res
+            for n in files:
+                f = Path(root) / n
+                try:
+                    st = f.stat()
+                    if st.st_size > 2 ** 30 and str(f) not in deja and now - max(st.st_mtime, st.st_atime) > 60 * 86400:
+                        res["Gros fichiers oubliés (plus de 1 Go)"].append(
+                            (str(f), st.st_size, f"pas ouvert depuis {int((now - max(st.st_mtime, st.st_atime)) / 86400)} jours"))
+                except Exception:
+                    pass
+    # 📄 documents en double (copies exactes)
+    res["Documents en double"] = []
+    try:
+        import outils
+        for d in _dirs("Documents", "Téléchargements", "Downloads", "Bureau", "Desktop"):
+            for group in outils.find_duplicates(d) or []:
+                files = sorted((Path(x) for x in group), key=lambda p: (len(str(p)), str(p)))
+                for f in files[1:]:
+                    res["Documents en double"].append((str(f), f.stat().st_size, f"copie de {files[0].name}"))
+    except Exception:
+        pass
+    # 🖼️ miniatures : le système les refait toutes seules quand il en a besoin
+    res["Miniatures (cache, se refont toutes seules)"] = []
+    for cache in ([HOME / ".cache" / "thumbnails"] if os.name != "nt" else []):
+        try:
+            if cache.is_dir():
+                taille = sum(f.stat().st_size for f in cache.rglob("*") if f.is_file())
+                if taille > 200 * 2 ** 20:
+                    res["Miniatures (cache, se refont toutes seules)"].append(
+                        (str(cache), taille, "aperçus des images et vidéos déjà vues"))
+        except Exception:
+            pass
+    for k in list(res):
+        if not res[k]:
+            del res[k]
+        else:
+            res[k].sort(key=lambda x: -x[1])
     return res
 
 

@@ -1470,6 +1470,113 @@ def parse_game(text):
     return None
 
 
+class MorpionVue(QWidget):
+    """Le plateau du morpion, dessiné : les ✕ et les ○ se tracent, la ligne gagnante brille."""
+
+    def __init__(self, jeu):
+        super().__init__()
+        self.jeu = jeu
+        self.setMinimumSize(330, 330)
+        self.setMouseTracking(True)
+        self.survol = -1
+        self.poses = {}                      # case -> moment où le signe a été posé
+        self.gagne_t = 0.0
+        self.horloge = QTimer(self)
+        self.horloge.timeout.connect(self._tick)
+        self.horloge.start(16)
+
+    def _tick(self):
+        if self.isVisible():
+            self.update()
+
+    def _geo(self):
+        c = min(self.width(), self.height()) * 0.9 / 3
+        return c, (self.width() - 3 * c) / 2, (self.height() - 3 * c) / 2
+
+    def paintEvent(self, _e):
+        from PyQt6.QtGui import QLinearGradient, QPainterPath
+        import time as _t
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c, x0, y0 = self._geo()
+        now = _t.monotonic()
+        th = getattr(self.jeu, "theme", None) or {"fond": ("#ffffff", "#f6eefc"), "trait": "#e3d2ee", "x": "#3a6fd8",
+                                                  "o": "#d0457a", "nom": ""}
+        g = QLinearGradient(0, y0, 0, y0 + 3 * c)
+        g.setColorAt(0, QColor(th["fond"][0]))
+        g.setColorAt(1, QColor(th["fond"][1]))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 30))
+        p.drawRoundedRect(QRectF(x0 + 4, y0 + 6, 3 * c, 3 * c), 22, 22)
+        p.setBrush(g)
+        p.drawRoundedRect(QRectF(x0, y0, 3 * c, 3 * c), 22, 22)
+        ind = getattr(self, "indice", None)
+        if ind and now - ind[1] < 3:
+            r, k = divmod(ind[0], 3)
+            p.setBrush(QColor(255, 214, 102, int(90 + 70 * math.sin(now * 8))))
+            p.drawRoundedRect(QRectF(x0 + k * c + 6, y0 + r * c + 6, c - 12, c - 12), 14, 14)
+        if 0 <= self.survol < 9 and not self.jeu.board[self.survol] and not self.jeu.over:
+            r, k = divmod(self.survol, 3)
+            p.setBrush(QColor(58, 111, 216, 28))
+            p.drawRoundedRect(QRectF(x0 + k * c + 6, y0 + r * c + 6, c - 12, c - 12), 14, 14)
+        if th.get("nom") == "Cahier":                  # les lignes du cahier
+            p.setPen(QPen(QColor(157, 184, 232, 90), 1))
+            yy = y0 + c * 0.25
+            while yy < y0 + 3 * c - 4:
+                p.drawLine(QPointF(x0 + 8, yy), QPointF(x0 + 3 * c - 8, yy))
+                yy += c * 0.25
+            p.setPen(QPen(QColor(224, 72, 60, 110), 1.5))
+            p.drawLine(QPointF(x0 + c * 0.3, y0 + 6), QPointF(x0 + c * 0.3, y0 + 3 * c - 6))
+        trait = QColor(th["trait"][:7])
+        if len(th["trait"]) > 7:
+            trait.setAlpha(int(th["trait"][7:], 16))
+        p.setPen(QPen(trait, 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for i in (1, 2):
+            p.drawLine(QPointF(x0 + i * c, y0 + c * 0.12), QPointF(x0 + i * c, y0 + 3 * c - c * 0.12))
+            p.drawLine(QPointF(x0 + c * 0.12, y0 + i * c), QPointF(x0 + 3 * c - c * 0.12, y0 + i * c))
+        for i, v in enumerate(self.jeu.board):
+            if not v:
+                continue
+            r, k = divmod(i, 3)
+            cx, cy = x0 + k * c + c / 2, y0 + r * c + c / 2
+            u = min(1.0, (now - self.poses.get(i, now - 1)) / 0.28)
+            m = c * 0.27
+            if v == "✕":
+                p.setPen(QPen(QColor(th["x"]), c * 0.11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                a = min(1.0, u * 2)
+                p.drawLine(QPointF(cx - m, cy - m), QPointF(cx - m + 2 * m * a, cy - m + 2 * m * a))
+                if u > 0.5:
+                    b = (u - 0.5) * 2
+                    p.drawLine(QPointF(cx + m, cy - m), QPointF(cx + m - 2 * m * b, cy - m + 2 * m * b))
+            else:
+                p.setPen(QPen(QColor(th["o"]), c * 0.11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawArc(QRectF(cx - m, cy - m, 2 * m, 2 * m), 90 * 16, int(-360 * 16 * u))
+        ligne = self.jeu.ligne_gagnante
+        if ligne:
+            a, _b, d = ligne
+            (ra, ka), (rd, kd) = divmod(a, 3), divmod(d, 3)
+            p1 = QPointF(x0 + ka * c + c / 2, y0 + ra * c + c / 2)
+            p2 = QPointF(x0 + kd * c + c / 2, y0 + rd * c + c / 2)
+            u = min(1.0, (now - self.gagne_t) / 0.4)
+            fin = QPointF(p1.x() + (p2.x() - p1.x()) * u, p1.y() + (p2.y() - p1.y()) * u)
+            p.setPen(QPen(QColor(255, 209, 102, 220), c * 0.16, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(p1, fin)
+
+    def _case(self, pos):
+        c, x0, y0 = self._geo()
+        k, r = int((pos.x() - x0) // c), int((pos.y() - y0) // c)
+        return r * 3 + k if 0 <= k < 3 and 0 <= r < 3 else -1
+
+    def mouseMoveEvent(self, e):
+        self.survol = self._case(e.position())
+
+    def mousePressEvent(self, e):
+        i = self._case(e.position())
+        if i >= 0:
+            self.jeu.play(i)
+
+
 class MorpionWindow(QWidget):
     """Morpion contre elle (elle joue les ○)."""
     LINES = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
@@ -1482,19 +1589,12 @@ class MorpionWindow(QWidget):
         self.info = QLabel()
         self.info.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.info)
-        grid = QGridLayout()
-        self.cells = []
-        for i in range(9):
-            b = QPushButton("")
-            b.setFixedSize(84, 84)
-            f = b.font()
-            f.setPointSize(30)
-            f.setBold(True)
-            b.setFont(f)
-            b.clicked.connect(lambda _=False, k=i: self.play(k))
-            grid.addWidget(b, i // 3, i % 3)
-            self.cells.append(b)
-        lay.addLayout(grid)
+        self.ligne_gagnante = ()
+        self.board = [""] * 9
+        self.over = False
+        self.vue = MorpionVue(self)
+        lay.addWidget(self.vue, 1)
+        self.resize(420, 500)
         row = QHBoxLayout()
         nb = QPushButton("Nouvelle partie")
         nb.clicked.connect(self.new)
@@ -1508,9 +1608,8 @@ class MorpionWindow(QWidget):
     def new(self):
         self.board = [""] * 9
         self.over = False
-        for b in self.cells:
-            b.setText("")
-            b.setStyleSheet("")
+        self.ligne_gagnante = ()
+        self.vue.poses = {}
         self._info()
         if not self.first_human:
             QTimer.singleShot(400, self._her_move)
@@ -1549,10 +1648,11 @@ class MorpionWindow(QWidget):
         if self.over or self.board[i]:
             return
         self.board[i] = "✕"
-        self.cells[i].setText("✕")
-        self.cells[i].setStyleSheet("color: #3a6fd8;")
+        self.vue.poses[i] = time.monotonic()
+        getattr(self.comp, "son", lambda *a: None)("pose", 0.6)
         if not self._check():
-            QTimer.singleShot(350, self._her_move)
+            self._live("menace_toi" if self._menace("✕") else "reflechit")
+            QTimer.singleShot(random.randint(800, 1300), self._her_move)
 
     def _her_move(self):
         if self.over:
@@ -1567,17 +1667,42 @@ class MorpionWindow(QWidget):
         if i is None:
             i = random.choice(free)
         self.board[i] = "○"
-        self.cells[i].setText("○")
-        self.cells[i].setStyleSheet("color: #d0457a;")
-        self._check()
+        self.vue.poses[i] = time.monotonic()
+        getattr(self.comp, "son", lambda *a: None)("pose", 0.6)
+        if not self._check():
+            self._live("menace_elle" if self._menace("○") else "joue_elle")
+
+    def _menace(self, v):
+        """v gagnerait-il au prochain coup ?"""
+        for a, b, c in self.LINES:
+            cases = [self.board[a], self.board[b], self.board[c]]
+            if cases.count(v) == 2 and cases.count("") == 1:
+                return True
+        return False
+
+    def _live(self, evt):
+        f = getattr(self.comp, "game_live", None)
+        if f:
+            try:
+                f(evt, self)
+            except Exception:
+                pass
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._live("ouvre")
+
+    def closeEvent(self, e):
+        self._live("ferme")
+        super().closeEvent(e)
 
     def _check(self):
         w, line = self._winner(self.board)
         if not w:
             return False
         self.over = True
-        for k in line:
-            self.cells[k].setStyleSheet(self.cells[k].styleSheet() + "background: #fff1a8;")
+        if line:
+            self.ligne_gagnante, self.vue.gagne_t = line, time.monotonic()
         if w == "✕":
             self.score[0] += 1
             self.level = min(0.95, self.level + 0.07)
@@ -2022,7 +2147,7 @@ NIVEAUX = ["Nouvelle rencontre", "Connaissances", "Copains", "Bons amis", "Compl
 NIVEAU_DEBLOQUE = {
     2: "Elle utilise plus souvent ton prénom.",
     3: "Nouvelles phrases complices.",
-    4: "Plus de cœurs quand tu la câlines.",
+    4: "Plus de cœurs quand tu la câlines, et l'ambiance « Rêveuse » au karaoké.",
     5: "Un petit cadeau (compliment, encouragement) chaque jour.",
     6: "Elle te donne un surnom affectueux.",
     7: "Elle danse avec ses amies.",

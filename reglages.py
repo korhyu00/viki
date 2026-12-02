@@ -867,6 +867,14 @@ class SettingsWindow(QWidget):
         self._combo(card, "Personnage affiché", "Change de compagne en un clic.",
                     [(n, str(Path(d).resolve())) for d, n in chars], cur,
                     lambda d: (c.switch_character(d), QTimer.singleShot(0, self._refresh)))
+        nom_perso = c.char.get("name", "")
+
+        def _genre_perso(g, n=nom_perso):
+            self.cfg.setdefault("genres_perso", {})[n] = g
+            self.C.save_config(self.cfg)
+        self._combo(card, "C'est", "Elle (ou il) parlera d'elle-même au bon genre : « je suis contente » ou "
+                    "« je suis content ».", [("👧  Une fille", "f"), ("👦  Un garçon", "m")],
+                    c.genre_perso() if hasattr(c, "genre_perso") else "f", _genre_perso)
         self._buttons(card, self._button("🎭  Galerie des personnages…", c.open_gallery, True),
                       self._button("➕  Depuis une image ou une animation (GIF, vidéo)…", c.new_character),
                       self._button("➕  Modèle animé (Live2D / Spine)…", lambda: (c.import_model(), self._refresh())))
@@ -1033,14 +1041,37 @@ class SettingsWindow(QWidget):
         ed.setMinimumWidth(240)
         ed.editingFinished.connect(lambda: self._set("prenom", ed.text().strip()))
         self._row(card, "Ton prénom", "Elle t'appellera comme ça.", ed)
+        self._combo(card, "Tu es", "Pour qu'elle accorde bien ses phrases : « tu es prête » ou « tu es prêt » "
+                    "(en français, en espagnol, en russe, en hindi…).",
+                    [("🙂  Je préfère ne pas le dire", ""), ("👦  Un garçon / un homme", "m"),
+                     ("👧  Une fille / une femme", "f")], self.cfg.get("genre", ""),
+                    lambda g: self._set("genre", g))
         bd = QLineEdit(self.cfg.get("anniversaire", ""))
         bd.setPlaceholderText("jj/mm")
         bd.setMaximumWidth(120)
         bd.editingFinished.connect(lambda: self._birthday(bd))
         self._row(card, "Ton anniversaire", "Elle te le souhaitera (avec un chapeau de fête).", bd)
-        self._buttons(card, self._button("Ce dont elle se souvient…", c.edit_memory),
+        self._buttons(card, self._button("🧠 Ce que je sais de toi…", c.edit_memory),
                       self._button("Nos statistiques…", c.show_stats),
                       self._button("Modifier ses phrases…", c.edit_phrases))
+        self._buttons(card, *[b for b in (
+            self._button("📂 Ouvrir mon dossier perso", c.open_dossier_perso) if hasattr(c, "open_dossier_perso") else None,
+            self._button("📸 Notre album", c.open_album) if hasattr(c, "open_album") else None) if b])
+        card = self._card("💗 Ensemble")
+        self._switch(card, "Elle te demande comment ça s'est passé", "Tu lui parles d'un entretien jeudi : vendredi, "
+                     "elle te demande comment c'était.", "suivi_evenements", default=True)
+        self._switch(card, "L'album de nos moments", "Une victoire, une belle prise, une première récolte : elle garde "
+                     "une photo souvenir (sur ton PC).", "album_auto", default=True)
+        self._switch(card, "Sa voix suit ses émotions", "Un peu plus vive quand elle est contente, plus douce quand "
+                     "elle est triste.", "voix_emotions", default=True)
+        self._switch(card, "Mode jeu (Steam)", "Pendant un jeu Steam, elle se fait discrète ; à la fin, elle te demande "
+                     "si tu as gagné.", "mode_jeu", default=True)
+        self._switch(card, "Mes mails le matin", "Le matin, elle te dit qui t'a écrit et tu choisis ce qu'elle lit "
+                     "(si ta boîte mail est connectée).", "mails_matin", default=True)
+        self._switch(card, "Guirlande de Noël en haut de l'écran", "En décembre : elle s'allume quelques minutes par jour, puis s'en va (dis « mets la guirlande » pour la revoir).",
+                     "guirlande", default=True)
+        self._switch(card, "Citrouille d'Halloween", "« Bonbon ou un sort ? » en bas de l'écran, fin octobre.",
+                     "citrouille", default=True)
         self._end()
 
     def _birthday(self, ed):

@@ -45,6 +45,8 @@ import time
 import urllib.error
 import urllib.parse
 import difflib
+import hashlib
+import shlex
 import zipfile
 import urllib.request
 import wave
@@ -270,6 +272,34 @@ try:
 except Exception as _e:        # pas de « En cours » ni de « Aujourd'hui »
     aujourdhui = None
 try:
+    import souvenirs                    # 💗 ce qu'elle sait de toi, les choses à suivre, l'album
+except Exception:
+    souvenirs = None
+try:
+    import saisons                      # 🎄 calendrier de l'Avent, guirlande, œufs de Pâques, citrouille
+except Exception:
+    saisons = None
+try:
+    import karaoke                      # 🎤 des mélodies inventées et tes paroles
+except Exception:
+    karaoke = None
+try:
+    import bureau                       # 🧹 ranger le bureau, 🎮 le mode jeu (Steam)
+except Exception:
+    bureau = None
+try:
+    import demo                         # 🎬 la visite guidée en trois minutes
+except Exception:
+    demo = None
+try:
+    import genre                        # ⚥ « tu es prête » / « tu es prêt », selon qui tu es
+except Exception:
+    genre = None
+try:
+    import parole                       # 🗣️ le texte préparé pour être bien prononcé
+except Exception:
+    parole = None
+try:
     import actu_fenetre
 except Exception as _e:        # actu_fenetre.py absent : l'actu reste en texte
     actu_fenetre = None
@@ -297,6 +327,15 @@ except Exception as _e:        # spine_rendu.py absent : pas de modèles Spine
     spine_rendu = None
     print("Spine indisponible :", _e, file=sys.stderr)
 try:
+    import sons                     # 🔊 les petits sons des jeux
+except Exception as _e:
+    sons = None
+try:
+    import renforts                 # 🔑 mots de passe, santé du PC, routines, prix, veille
+except Exception as _e:
+    renforts = None
+    print("renforts.py :", _e, file=sys.stderr)
+try:
     import live2d_rendu
 except Exception as _e:        # live2d_rendu.py absent : pas de modèles Live2D
     live2d_rendu = None
@@ -323,7 +362,7 @@ except Exception as _e:        # extras.py absent : le reste fonctionne
     print("Fonctions en plus indisponibles :", _e, file=sys.stderr)
 from PyQt6.QtGui import (QTextCursor, QAction, QActionGroup, QBitmap, QColor, QCursor, QFont, QFontMetrics, QIcon,
                          QImage, QLinearGradient, QPainter, QRadialGradient, QPainterPath, QPen, QPixmap, QRegion,
-                         QPolygonF, QTransform, QClipboard)
+                         QPolygonF, QTransform, QClipboard, QDesktopServices)
 from PyQt6.QtWidgets import (QSizePolicy, QApplication, QDialog, QTextBrowser, QListWidget, QListWidgetItem,
                              QProgressBar, QDialogButtonBox, QFileDialog, QFormLayout,
                              QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
@@ -525,6 +564,7 @@ DEFAULT_CONFIG = {
     "phrases_ia": True,           # reformule ses phrases selon le moment (IA locale)
     "souvenirs_auto": True,       # propose de retenir ce que tu lui dis de toi (avec ton accord)
     "routines": True,             # apprend tes heures de départ / retour
+    "curseur_viki_auto": True,    # 💖 son curseur rose dès le démarrage (« remets mon curseur » pour l'enlever)
     "roue_deux_boutons": True,    # 🎡 la roue s'ouvre avec les deux boutons de la souris (dès le départ)
     "roue_raccourci_win": True,   # 🎡 Windows : Win+Alt+Espace ouvre la roue (dès le départ)
     "fatigue": True,              # longue session sans pause, même erreur copiée plusieurs fois
@@ -924,12 +964,61 @@ QUALITY = {4: {"fps": (60, 15), "gw": 18, "mesh_dt": 0.0, "anim": True, "breeze"
 QUALITY_NAMES = {4: "ultra (60 images/s)", 3: "élevée", 2: "normale", 1: "légère", 0: "minimale"}
 
 
+def _langue_systeme():
+    """La langue du système (« en », « fr »…), sans attendre l'interface."""
+    for k in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        v = os.environ.get(k, "")
+        if v and v[:2].isalpha() and v not in ("C", "POSIX") and not v.startswith("C."):
+            return v[:2].lower()
+    if IS_WIN:
+        try:
+            import ctypes
+            import locale
+            return (locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "") or "en")[:2]
+        except Exception:
+            pass
+    return "en"
+
+
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
+    premiere_fois = not CONFIG_FILE.exists()
     try:
         cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8", errors="replace")))
     except Exception:
         pass
+    if premiere_fois:                          # 🌍 tout premier lancement : la langue du système, pas le français d'office
+        code = _langue_systeme()
+        try:
+            menus = {c for c, _n in i18n.LANGS} if i18n else {"fr"}
+        except Exception:
+            menus = {"fr", "en"}
+        cfg["langue_menus"] = code if code in menus else "en"
+        try:
+            parle = set(voix.LANGUES) if voix else {"fr", "en"}
+        except Exception:
+            parle = {"fr", "en"}
+        cfg["langue"] = code if code in parle else "en"
+    if not cfg.get("ronds_v8"):                # 🎮 le rond des jeux à la place de celui du curseur ; le Salon reste
+        cfg["ronds_v8"] = cfg["ronds_v7"] = True
+        r = list(cfg.get("ronds") or [])
+        if r:
+            if "salon" not in r and "jouer" in r:          # (la version d'hier avait remplacé le Salon : on le remet)
+                r[r.index("jouer")] = "salon"
+            if "curseur" in r:
+                i = r.index("curseur")
+                r.pop(i)
+                if "jouer" not in r:
+                    r.insert(i, "jouer")
+            elif "jouer" not in r:
+                r.insert(r.index("salon") if "salon" in r else max(0, len(r) - 2), "jouer")
+            if "salon" not in r:
+                r.insert(r.index("jouer") + 1, "salon")
+            cfg["ronds"] = r
+    if not cfg.get("curseur_v1"):              # 💖 son curseur + la roue par défaut (une fois)
+        cfg["curseur_v1"] = True
+        cfg["curseur_viki_auto"] = True
+        cfg["roue_deux_boutons"] = True
     if not cfg.get("roue_v1"):                 # 🎡 la roue est maintenant active par défaut (une fois)
         cfg["roue_v1"] = True
         cfg["roue_deux_boutons"] = True
@@ -956,9 +1045,7 @@ def load_config():
     if not cfg.get("ronds_v6"):                # nouveau rond 🖱️ Mode curseur (une seule fois)
         cfg["ronds_v6"] = True
         r = list(cfg.get("ronds") or [])
-        if r and "curseur" not in r:
-            r.insert(r.index("pratique") + 1 if "pratique" in r else max(0, len(r) - 2), "curseur")
-            cfg["ronds"] = r
+        # (le rond du curseur n'est plus ajouté : le mode curseur est dans le clic droit)
     if not cfg.get("ronds_v4"):                # nouveau rond 💪 Forme (une seule fois)
         cfg["ronds_v4"] = True
         r = list(cfg.get("ronds") or [])
@@ -1277,6 +1364,11 @@ def find_player():
         if shutil.which(p):
             return p
     return None
+
+
+# 🎭 la voix suit l'émotion : (hauteur, vitesse)
+VOIX_EMOTIONS = {"joie": (1.05, 1.07), "surprise": (1.08, 1.05), "triste": (0.95, 0.9), "boude": (0.97, 0.93),
+                 "timide": (1.02, 0.94)}
 
 
 def clean_for_tts(text):
@@ -1921,7 +2013,7 @@ RONDS_CATALOGUE = {
     "ecrire": ("✏️", "Écrire", "#e0607e", "Lui écrire (avec 📎 fichier et 🎤 micro)"),
     "texte": ("🌐", "Texte", "#4a8fe0", "Traduire, corriger, mail, expliquer, résumer…"),
     "pratique": ("📍", "Pratique", "#3fae6a", "Autour de moi, rappel, regarde mon écran"),
-    "jouer": ("🎮", "Jouer", "#f08a3c", "Émotes et petits jeux"),
+    "jouer": ("🎮", "Jouer", "#f08a3c", "Jouer avec elle : jeux, pêche, jardin, émotes"),
     "reglages": ("⚙️", "Réglages", "#9a6ad0", "Ouvrir les réglages"),
     "ressources": ("📊", "Ressources", "#6b7a90", "Processeur, mémoire, carte graphique en direct"),
     "traduire": ("🔤", "Traduire", "#3b7bd0", "Traduire tout de suite ce que tu as copié"),
@@ -1949,6 +2041,7 @@ RONDS_CATALOGUE = {
     "disques": ("💽", "Disques", "#6b7a90", "Diagnostic des disques, en clair et en direct"),
     "tor": ("🧅", "Tor", "#7d4698", "Vie privée : Tor, son état en direct"),
     "salon": ("📺", "Salon", "#e5484d", "Ce soir : reprendre ta série, et tes services (Netflix, Disney+, Spotify…)"),
+    "mails": ("📧", "Mails", "#3f7be0", "Tes mails : les voir, les lire, les résumer"),
     "zone": ("🔲", "Traduire une zone", "#3b7bd0", "Encadre un morceau d'écran : je le lis et je le traduis"),
     "bug": ("🐞", "Signaler un bug", "#c4413f", "Prépare un rapport (sans rien de personnel) pour GitHub"),
     "detente": ("🌿", "Coin détente", "#6aa87a", "Pêche, jardin et dessin du jour, tranquillement"),
@@ -1981,7 +2074,7 @@ RONDS_ICONES = {
     "traduire": 0xebbe, "guide": 0xef4f, "curseur": 0xf265, "corriger": 0xf2a6, "autour": 0xeeff, "rappel": 0xea04, "ecran": 0xea89,
     "micro": 0xeaf0, "image": 0xeb01, "musique": 0xeafc, "notes": 0xeb6e, "manga": 0xea39, "galerie": 0xeb0a,
     "presse": 0xea6f, "apparence": 0xec0a, "concentration": 0xeb35, "profil": 0xf263, "modele": 0xf59f,
-    "disques": 0xea88, "tor": 0xed58, "modeles": 0xeb10, "fichier": 0xec91, "aujourdhui": 0xeb30, "notifs": 0xea35, "forme": 0xeff0, "services": 0xeafa, "zone": 0xfcc3, "bug": 0xea48, "salon": 0xea8d, "_perso": 0xeb2e, "_mod": 0xeb10,
+    "disques": 0xea88, "tor": 0xed58, "modeles": 0xeb10, "fichier": 0xec91, "aujourdhui": 0xeb30, "notifs": 0xea35, "forme": 0xeff0, "services": 0xeafa, "zone": 0xfcc3, "bug": 0xea48, "salon": 0xea8d, "mails": 0xeae5, "_perso": 0xeb2e, "_mod": 0xeb10,
 }
 _ICON_FAMILY = None
 
@@ -2109,12 +2202,12 @@ MUETS_TYPES = [   # 🔕 ce qu'elle peut te dire d'elle-même (clé, libellé)
     ("logs", "Les erreurs des fichiers que je lui fais surveiller"),
     ("convertir", "Convertir ce que je copie (°F, miles, heures…)"),
 ]
-RONDS_DEFAUT = ["ecrire", "fichier", "aujourdhui", "forme", "texte", "pratique", "curseur", "salon", "reglages", "ressources"]
+RONDS_DEFAUT = ["ecrire", "fichier", "aujourdhui", "forme", "texte", "pratique", "jouer", "salon", "reglages", "ressources"]
 RONDS_ACTIONS = {"reglages": "open_settings", "micro": "toggle_mic", "image": "open_studio",
                  "musique": "open_music_studio", "notes": "open_notes", "manga": "open_manga",
                  "galerie": "open_gallery", "presse": "open_clip_history", "apparence": "open_look",
                  "rappel": "add_reminder_dialog", "disques": "disks_health", "tor": "open_tor",
-                 "modeles": "open_modeles", "fichier": "open_drop_window", "guide": "guide_demander", "curseur": "mode_curseur_menu", "aujourdhui": "open_aujourdhui",
+                 "modeles": "open_modeles", "fichier": "open_drop_window", "guide": "guide_demander", "curseur": "mode_curseur_menu", "aujourdhui": "open_aujourdhui", "mails": "ouvrir_mails",
                  "notifs": "open_notifs", "services": "open_services",
                  "zone": "translate_zone", "bug": "signaler_bug", "salon": "open_services",
                  "detente": "open_detente", "dessin": "open_dessin"}
@@ -2712,7 +2805,9 @@ class RondsBar(QWidget):
             for lab, k in c.GAMES:
                 m.addAction(lab, lambda kk=k: c.start_game(kk))
             m.addSeparator()
-            m.addAction("🌿  Coin détente (pêche, jardin, dessin du jour)", lambda: c.open_detente())
+            m.addAction("🎣  À la pêche avec elle", lambda: c.open_detente("peche"))
+            m.addAction("🌱  Jardiner avec elle", lambda: c.open_detente("jardin"))
+            m.addAction("✏️  Dessin du jour", lambda: c.open_detente("dessin"))
         self.active = rid
         self.update()
         self._menu = m                                  # garder le menu en vie pendant qu'il est ouvert
@@ -5384,6 +5479,7 @@ class MenuCatcher(QWidget):
 
 
 class Companion(QWidget):
+    album_dir = property(lambda self: CONFIG_DIR / "album")
     def __init__(self, app):
         super().__init__()
         self.app = app
@@ -5716,10 +5812,16 @@ class Companion(QWidget):
                                   lambda: self.apres_focus(lambda: self.ouvrir_tuto(auto=True)))
             if not self.first_run:
                 QTimer.singleShot(15 * 60_000, self._bugs_message_unique)   # 🐞 le petit mot du développeur (une fois)
+            if renforts:                                                  # 🔑 veille, prix, nouveautés au démarrage
+                QTimer.singleShot(3 * 60_000, self._renforts_tick)
+                self._renforts_tm = QTimer(self, timeout=self._renforts_tick)
+                self._renforts_tm.start(3600 * 1000)
             if curseur_viki:
                 QTimer.singleShot(4000, lambda: curseur_viki.AVATAR.__setitem__("img", self._avatar_viki()))
                 if self.cfg.get("roue_deux_boutons"):
                     QTimer.singleShot(5000, lambda: self.roue_deux_boutons(True, au_demarrage=True))
+                if self.cfg.get("curseur_viki_auto", True):
+                    QTimer.singleShot(6000, self._curseur_demarrage)
                 if curseur_windows and self.cfg.get("roue_raccourci_win"):     # Windows : Win+Alt+Espace
                     QTimer.singleShot(5500, lambda: self.curseur_raccourci(silencieux=True))
             threading.Thread(target=self._partage_loop, daemon=True).start()   # 🙈 partage d'écran
@@ -5864,6 +5966,8 @@ class Companion(QWidget):
                 self.say(f"Enchantée, {name.strip()} ! Je vais m'en souvenir.")
 
     def edit_memory(self):
+        if souvenirs:                                     # 🧠 la belle fenêtre, rangée par thèmes
+            return self.open_memoire()
         dlg = QDialog()
         dlg.setWindowTitle(f"Ce dont {self.char.get('name', 'elle')} se souvient")
         dlg.resize(520, 380)
@@ -7967,6 +8071,12 @@ class Companion(QWidget):
             return
         if i18n:                                 # phrases de Viki dans la langue parlée (l'IA, elle, répond déjà dans la langue)
             text = i18n.tr_to(text, self.cfg.get("langue", "fr")).strip() or text
+        if genre:                                # ⚥ accordé selon toi (et selon elle / lui)
+            try:
+                text = genre.accorder(text, self.cfg.get("langue", "fr"), self.cfg.get("genre", ""),
+                                      self.genre_perso()) or text
+            except Exception:
+                log_error("genre")
         if getattr(self, "brain", None) and text != "…":
             self.brain.said(text)
         aa = self.__dict__.get("_auto_attente")
@@ -8055,6 +8165,14 @@ class Companion(QWidget):
         used = ""
         try:
             tts_lang = getattr(self, "_tts_lang", None)      # ex. : l'actu lue dans la langue de l'interface
+            if parole and self.cfg.get("prononciation", True):
+                try:                                         # 🗣️ nombres, heures, sigles, symboles… dits comme il faut
+                    lp = tts_lang or self.cfg.get("langue", "fr")
+                    if lp != "fr" and voix and voix.looks_french(txt):
+                        lp = "fr"
+                    txt = parole.pour_la_voix(txt, lp, self.cfg.get("prononce") or {}) or txt
+                except Exception:
+                    log_error("prononciation")
             if self._natural_on(txt) and tts_lang in (None, "fr"):
                 ok = self._synth_natural(txt, out)
                 used = "naturelle" if ok else ""
@@ -8073,7 +8191,13 @@ class Companion(QWidget):
                 lang = "fr"               # phrase en français : voix française (ou espeak en français)
             if not ok and self.piper and model:
                 pitch = float(self.cfg.get("voix_hauteur", 1.0)) if voix else 1.0
-                cmd = [self.piper, "-m", piper_model(model), "-f", out] + spk_args + (voix.piper_args(self.cfg, pitch) if voix else [])
+                cfg_v = self.cfg
+                emo = self.__dict__.get("say_emotion", "")
+                if voix and self.cfg.get("voix_emotions", True) and emo in VOIX_EMOTIONS:
+                    kp, kv = VOIX_EMOTIONS[emo]                # 🎭 joyeuse : un peu plus aiguë et vive…
+                    pitch *= kp
+                    cfg_v = dict(self.cfg, voix_vitesse=float(self.cfg.get("voix_vitesse", 1.0)) * kv)
+                cmd = [self.piper, "-m", piper_model(model), "-f", out] + spk_args + (voix.piper_args(cfg_v, pitch) if voix else [])
                 r = subprocess.run(cmd, input=txt.encode(), capture_output=True, timeout=60)
                 ok = r.returncode == 0 and Path(out).exists()
                 if not ok and voix:                     # vieux Piper sans ces options : on réessaie sans
@@ -9162,7 +9286,11 @@ class Companion(QWidget):
     def notif_action(self, action):
         fn = {"rappels": lambda: self.say(self._reminders_text()), "maj": lambda: self.check_update(quiet=False),
               "pc": getattr(self, "disks_health", None), "suivis": getattr(self, "open_follow", None),
-              "liste": getattr(self, "open_liste", None), "actu": lambda: self.tell_news("")}.get(action)
+              "liste": getattr(self, "open_liste", None), "actu": lambda: self.tell_news(""),
+              "securite": lambda: self._local_command("vérifie la sécurité de mon pc"),
+              "ports": lambda: self._local_command("quels ports sont ouverts ?")}.get(action)
+        if not fn and str(action).startswith(("http://", "https://")):
+            fn = lambda u=action: QDesktopServices.openUrl(QUrl(u))
         if fn:
             fn()
 
@@ -9868,6 +9996,12 @@ class Companion(QWidget):
             if r:
                 reply, emo, done = r
                 self.emotion = emo
+                if re.search(r"Bravo|Tu gagnes|Tu as trouvé|C'est ça|Gagné en", reply):
+                    self.son("bon")
+                elif re.search(r"J'ai gagné|Raté|^Non|Presque|Perdu", reply):
+                    self.son("faux", 0.5)
+                elif re.search(r"Égalité", reply):
+                    self.son("nul", 0.6)
                 if done:
                     self.game = None
                 if emo == "joie":
@@ -10437,6 +10571,21 @@ class Companion(QWidget):
             if a:
                 self._run_alias(a)
                 return True
+        cw = self.__dict__.get("cuisine_win")                # 👩‍🍳 en mode cuisine : « suivant », « répète »…
+        mc = getattr(cw, "mode_cuisine", None) if cw is not None else None
+        try:
+            if mc is not None and mc.isVisible() and mc.commande(_sans_accents(text.lower().strip().rstrip(" !?."))):
+                return True
+        except RuntimeError:
+            pass
+        if renforts and not _traduit and self._renfort_command(text):
+            return True
+        if parole and not _traduit and self._prononce_command(text):
+            return True
+        if genre and not _traduit and self._genre_command(text):
+            return True
+        if not _traduit and self._ensemble_command(text):
+            return True
         if astuces and not _traduit:
             if astuces.is_help(text):
                 if decouvrir:
@@ -11000,7 +11149,7 @@ class Companion(QWidget):
                 reply = reply or "…"
                 self.bridge.chat_chunk.emit(reply, True, "")
             self.chat_history.append({"role": "assistant", "content": reply})
-            self.memory["historique"] = self.chat_history[-12:]
+            self.memory["historique"] = self.chat_history[-16:]
             self._save_memory()
         except Exception as e:
             reply = "Oups, je n'arrive pas à réfléchir là… (" + self._ia_err(e) + ")"
@@ -11102,6 +11251,12 @@ class Companion(QWidget):
     def send_chat(self, text):
         self.last_interaction = time.monotonic()
         self.sleeping = False
+        if souvenirs and not GUEST and self.cfg.get("suivi_evenements", True):   # 📌 « j'ai un entretien jeudi »
+            try:
+                if souvenirs.memoriser(self.memory, text):
+                    self._save_memory()
+            except Exception:
+                log_error("à suivre")
         self.say("…")
         threading.Thread(target=self._chat, args=(text,), daemon=True).start()
 
@@ -11112,9 +11267,75 @@ class Companion(QWidget):
         if self.chat_win:
             self.chat_win.on_answer(reply)
 
+    def genre_perso(self):
+        """« f » ou « m » : le personnage est une fille (par défaut) ou un garçon."""
+        g = (self.cfg.get("genres_perso") or {}).get(self.char.get("name", ""))
+        if g in ("m", "f"):
+            return g
+        return genre.genre_du_persona(self.char.get("persona", "")) if genre else "f"
+
+    def _genre_command(self, text):
+        """« je suis une fille », « je suis un homme » : elle s'en souvient et accorde ses phrases."""
+        t = _sans_accents(text.lower().strip().rstrip(" !.?"))
+        m = re.match(r"^(?:mais |non,? |au fait,? |tu sais,? )?je suis (une fille|une femme|une meuf|une nana|un garcon|"
+                     r"un homme|un mec|un gars)$", t)
+        if not m:
+            return False
+        g = "f" if m.group(1).startswith("une") else "m"
+        self.cfg["genre"] = g
+        save_config(self.cfg)
+        self.say("D'accord, c'est noté ! Je te parlerai au féminin." if g == "f"
+                 else "D'accord, c'est noté ! Je te parlerai au masculin.")
+        return True
+
+    def _prononce_command(self, text):
+        """🗣️ « prononce Korhyu comme corriou », « oublie la prononciation de Korhyu », « teste ta voix »."""
+        t = text.strip().rstrip(" !.")
+        m = re.match(r"^(?:prononce|prononces|dis le mot|on prononce|il faut prononcer|tu dois prononcer)\s+[«\"']?(.+?)[»\"']?\s+comme\s+[«\"']?(.+?)[»\"']?$",
+                     t, re.I)
+        if m and len(m.group(1)) <= 40 and len(m.group(2)) <= 60:
+            mot, son = m.group(1).strip(), m.group(2).strip()
+            self.cfg.setdefault("prononce", {})[mot] = son
+            save_config(self.cfg)
+            self.say(f"D'accord ! Je dirai {mot} comme ça : {mot}. C'est mieux ?")
+            return True
+        m = re.match(r"^(?:oublie|efface|retire)\s+(?:la\s+)?prononciation\s+(?:de|du|d')\s*[«\"']?(.+?)[»\"']?$", t, re.I)
+        if m:
+            mot = m.group(1).strip()
+            pr = self.cfg.get("prononce", {})
+            k = next((k for k in pr if k.lower() == mot.lower()), None)
+            if k:
+                pr.pop(k)
+                save_config(self.cfg)
+                return self.say(f"C'est oublié : je reprends ma façon de dire {mot}.") or True
+            return self.say(f"Je n'avais pas de prononciation spéciale pour {mot}.") or True
+        if re.match(r"^(?:teste|essaie|test)\s+(?:ta|la)\s+(?:voix|prononciation)$", t, re.I):
+            self.say("D'accord, écoute bien : le 1er décembre 2026 à 14h30, il fera 3,5 °C. Ton PC a 16 Go de RAM "
+                     "et le Wi-Fi marche à 300 Mb/s. M. Dupont a payé 12,50 € pour le XXIe siècle, etc.")
+            return True
+        return False
+
+    def _intelligence_context(self):
+        """🧠 Comment bien répondre : réfléchir, adapter la longueur, être honnête, écrire pour être DITE."""
+        recents = [m["content"][:60] for m in self.chat_history[-8:] if m.get("role") == "assistant"][-3:]
+        debuts = sorted({re.split(r"[,.!?]", r, 1)[0][:28] for r in recents if r})
+        return ("Avant de répondre, réfléchis à ce que l'utilisateur veut vraiment et réponds à SA question, "
+                "précisément, avec des informations justes. Adapte la longueur : pour bavarder, une à trois phrases "
+                "courtes ; pour une explication, un conseil ou un problème à résoudre, réponds complètement mais "
+                "simplement (jusqu'à six phrases), étape par étape, avec un exemple concret si ça aide. "
+                "Si tu ne sais pas ou si ça peut avoir changé récemment, dis-le franchement au lieu d'inventer, et "
+                "propose de chercher sur internet seulement s'il le demande. Si la demande est floue, pose UNE petite "
+                "question pour préciser. Sers-toi de ce que tu sais de lui et de ce qu'il fait en ce moment, sans le "
+                "réciter. Pose parfois une question en retour pour faire vivre la conversation, mais pas à chaque fois. "
+                "Ta réponse sera LUE À VOIX HAUTE : écris comme on parle, avec des phrases simples et bien ponctuées, "
+                "sans listes, sans tableaux, sans titres ni symboles, et écris les sigles rares en entier. "
+                + ("Varie tes formulations : ne recommence pas comme tes dernières réponses (" + " / ".join(debuts) + "). "
+                   if debuts else ""))
+
     def _chat(self, text):
         name = self.char.get("name", "Rubis")
-        persona = self.char.get("persona") or "une jeune femme adulte, joyeuse et bienveillante"
+        persona = self.char.get("persona") or ("un jeune homme adulte, joyeux et bienveillant" if self.genre_perso() == "m"
+                                                else "une jeune femme adulte, joyeuse et bienveillante")
         mood = self.cfg.get("mood", 70)
         humeur = ("de très bonne humeur" if mood > 80 else "de bonne humeur" if mood > 50
                   else "un peu boudeuse, car on t'a délaissée" if mood < 30 else "d'humeur calme")
@@ -11124,14 +11345,18 @@ class Companion(QWidget):
                   "qui vit sur le bureau de l'utilisateur comme compagne virtuelle. "
                   f"Tu es actuellement {humeur}. Nous sommes le {date_txt()}, il est {heure_txt()}. "
                   + (f"L'utilisateur s'appelle {prenom}. " if prenom else "")
-                  + ("Ce que tu sais de lui : " + " ; ".join(faits) + ". " if faits else "")
+                  + (("Ce que tu sais d'elle : " if self.cfg.get("genre") == "f" else "Ce que tu sais de lui : ")
+                     + " ; ".join(faits) + ". " if faits else "")
+                  + ((genre.CONSIGNE_IA.get(self.cfg.get("genre", ""), "") + " "
+                      + genre.CONSIGNE_PERSO.get(self.genre_perso(), "") + " ") if genre else "")
                   + self._journal_context()
                   + self._brain_context()
                   + self._friendship_context()
                   + self._tools_context()
                   + (self.learn.prompt_block() if getattr(self, "learn", None) else "")
                   + (devplus.DUCK if devplus and time.monotonic() < getattr(self, "duck_until", 0) else "")
-                  + "Réponds toujours en français, en une à trois phrases courtes, sur un ton "
+                  + self._intelligence_context()
+                  + "Réponds toujours en français, sur un ton "
                   "amical et naturel, sans émojis. Commence TOUJOURS ta réponse par une seule "
                   "balise d'émotion parmi [joie] [surprise] [triste] [boude] [timide] [neutre]. "
                   "Si tu donnes une commande à taper dans un terminal, écris-la entre accents graves, par "
@@ -11146,15 +11371,17 @@ class Companion(QWidget):
         elif lang == "en" and extras:
             system += " IMPORTANT, cette consigne remplace celle sur le français : " + extras.ENGLISH_SYSTEM
         if not self.chat_history:
-            self.chat_history = list(self.memory.get("historique", []))[-12:]
+            self.chat_history = list(self.memory.get("historique", []))[-16:]
         self.chat_history.append({"role": "user", "content": text})
-        self.chat_history = self.chat_history[-12:]
+        self.chat_history = self.chat_history[-16:]
         self.user_msgs += 1
         anonyme = self.ia_remote() and ia_api.conf_from().get("anonyme")
         if not anonyme and (not self.ia_remote() or len(text) > 25):   # en ligne : pas d'appel en plus pour « ok »…
             threading.Thread(target=self._extract_facts, args=(text,), daemon=True).start()
         payload = {"model": self.modele_discussion(), "stream": False,
-                   "messages": [{"role": "system", "content": system}] + self.chat_history}
+                   "messages": [{"role": "system", "content": system}] + self.chat_history,
+                   # un peu de créativité, pas de radotage, et assez de mémoire de travail pour tout le contexte
+                   "options": {"temperature": 0.7, "top_p": 0.9, "repeat_penalty": 1.12, "num_ctx": 4096}}
         payload["keep_alive"] = self._keep_alive()
         if self.cfg.get("stream_chat", True):
             return self._chat_stream(payload)
@@ -11164,7 +11391,7 @@ class Companion(QWidget):
             self.emotion = m.group(1).lower() if m else ""
             reply = re.sub(r"\[(joie|surprise|triste|boude|timide|neutre)\]\s*", "", reply, flags=re.I).strip()
             self.chat_history.append({"role": "assistant", "content": reply})
-            self.memory["historique"] = self.chat_history[-12:]
+            self.memory["historique"] = self.chat_history[-16:]
             self._save_memory()
         except Exception as e:
             reply = "Oups, je n'arrive pas à réfléchir là… (" + self._ia_err(e) + ")"
@@ -11822,14 +12049,410 @@ class Companion(QWidget):
         self._bg(lambda: dev.week_stats(s, projets), lambda st: self.say(
             dev.week_text(st) if not isinstance(st, Exception) else "Je n'ai pas pu calculer tes stats."))
 
-    def why_slow(self):
-        self.say("Je regarde ce qui se passe…")
+    # ---------- 🧠 les phrases des renforts (français et anglais)
+    def _renfort_command(self, text):
+        t = text.lower().strip().rstrip(" !?.")
+        ta = _sans_accents(t)
+        if re.search(r"\b(mots? de passe|password|passwords|mdp)\b", ta):
+            if re.search(r"\b(ouvre|ouvrir|open|lance)\b.*\b(coffre|gestionnaire|manager|keepass\w*|bitwarden)\b", ta):
+                self.open_coffre()
+                return True
+            if re.search(r"\b(genere|generer|cree|creer|donne|invente|trouve|nouveau|solide|teste|tester|verifie|"
+                         r"fuite|fuit|fuite|pwned|fort|robuste|securise|generate|create|new|strong|test|check|leak\w*|"
+                         r"leaked|gestionnaire|coffre|manager|mes|my)\b", ta):
+                self.open_passwords()
+                return True
+        if re.search(r"\b(ouvre|open) (mon |le |my )?(coffre|keepassxc|keepass|bitwarden)\b", ta):
+            self.open_coffre()
+            return True
+        if re.search(r"\b(double authentification|authentification a deux facteurs|deux facteurs|2fa|a2f|"
+                     r"two[- ]factor|2[- ]step)\b", ta):
+            self._show_text("🔁 Double authentification",
+                            "\n\n".join(f"• {a}\n   {b}" for a, b in renforts.DOUBLE_AUTH),
+                            "Avec une appli comme Aegis (Android) ou Ente Auth (iPhone) : un code qui change toutes "
+                            "les 30 s, en plus du mot de passe.")
+            self.say("La double authentification, c'est un code en plus du mot de passe : même si quelqu'un vole ton "
+                     "mot de passe, il ne peut pas entrer. Voilà où l'activer en premier.")
+            return True
+        if re.search(r"\b(comment (va|se porte) (mon|le|ton) (pc|ordi\w*)|est[- ]ce que (mon|le) (pc|ordi\w*) va bien|"
+                     r"(mon|le) (pc|ordi\w*) va bien|(etat|sante|bilan|check[- ]?up) (de (mon|ton)|du|de l'?) ?(pc|ordi\w*)|"
+                     r"how(?:'s| is) my (pc|computer)( doing)?|is my (pc|computer) (ok|okay|fine|healthy)|"
+                     r"(pc|computer) (health|check[- ]?up))\b", ta):
+            self.comment_va_pc()
+            return True
+        r = renforts.routine_de(ta)
+        if r:
+            self.preparer_pc(r)
+            return True
+        if re.search(r"\b(resume|resumer|resumes|fais[- ]moi un resume de|summari[sz]e|sum up|tl;?dr)\b.*\b(cette|la|ce|this|the)\s+"
+                     r"(page|article|site|lien|link|webpage)\b", ta):
+            self.resume_page()
+            return True
+        m = re.search(r"\b(?:surveille|suis|fais une veille sur|veille sur|tiens[- ]moi au courant de|"
+                      r"keep an eye on|watch|follow|track)\s+(?:l'?actu(?:alité|alite)?s?|les news|les nouvelles|"
+                      r"the news|news)\s+(?:sur|de|du|des|about|on|for)\s+(.{2,60})$", t)
+        if m:
+            self.veille_ajouter(m.group(1))
+            return True
+        m = re.search(r"\b(?:arr[eê]te|stop|enl[eè]ve|retire)\w* (?:la |ma )?(?:veille|watching|following)\s+"
+                      r"(?:sur |de |the news about |news about |about )?(.{2,60})$", t)
+        if m and self.cfg.get("veilles"):
+            self.veille_retirer(m.group(1))
+            return True
+        if re.search(r"\b(mes veilles|my news watch\w*)\b", ta):
+            v = self.cfg.get("veilles") or []
+            self.say(("Je surveille : " + ", ".join(f"« {x['sujet']} »" for x in v) + ".") if v else
+                     "Je ne surveille aucun sujet. Dis « surveille l'actu sur … ».")
+            return True
+        if re.search(r"\b(mes prix( suivis)?|prix suivis|my (tracked|watched) prices|price watch(es)?)\b", ta):
+            self.prix_liste()
+            return True
+        if re.search(r"\b(surveille|suis|watch|track|previens[- ]moi (si|quand)|tell me when)\b.*\b(prix|price)\b", ta) or \
+                re.search(r"\b(prix|price)\b.*\b(baisse|drops?|goes down)\b", ta):
+            self.prix_ajouter()
+            return True
+        if re.search(r"\btradu\w* (?:un |ce |mon |le |mes |des )?(?:livre|roman|ebook|e-book|epub)s?\b|"
+                     r"\btranslate (?:a |this |my |the )?(?:book|novel|ebook|e-book|epub)\b", ta):
+            self.traduire_livre()
+            return True
+        if re.search(r"\btranslate (?:a |this |my |the )?(?:manga|comic|webtoon|manhwa|scan)s?\b", ta) and manga:
+            self.open_manga()
+            return True
+        return False
+
+    # ---------- 🔑 mots de passe
+    def open_passwords(self):
+        if not renforts:
+            return
+        w = self.__dict__.get("mdp_win")
+        if w is None or not w.isVisible():
+            w = self.mdp_win = renforts.make_password_window(self)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
+    def open_coffre(self):
+        cf = renforts.coffres() if renforts else []
+        if not cf:
+            self.say("Tu n'as pas encore de coffre à mots de passe. Je te montre comment en installer un.")
+            return self.open_passwords()
+        nom, cmd = cf[0]
+        try:
+            kw = {"creationflags": plateforme.CREATE_NO_WINDOW} if IS_WIN else {"start_new_session": True}
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+            self.say(f"J'ouvre {nom} !")
+        except Exception as e:
+            self.say(f"Je n'arrive pas à ouvrir {nom} : {str(e)[:80]}")
+
+    # ---------- 🩺 comment va mon PC ?
+    def comment_va_pc(self):
+        if not gestionpc:
+            return self.say("Il me manque le fichier gestionpc.py pour regarder ton PC.")
+        self.say("Je fais le tour de ton PC…")
+
+        def work():
+            txt, suspects, by_cpu, by_ram = gestionpc.why_slow()
+            soucis = []
+            try:
+                import securite
+                soucis = [t for niv, t in securite.bilan_rapide() if niv != "ok"]
+            except Exception:
+                pass
+            sv = self.cfg.get("sauvegarde") or {}
+            last = float(sv.get("derniere", 0) or 0)
+            jours = int((time.time() - last) / 86400) if last else None
+            return txt, soucis, jours
+
+        def done(r):
+            if isinstance(r, Exception):
+                return self.say(f"Je n'arrive pas à regarder ton PC : {str(r)[:80]}")
+            txt, soucis, jours = r
+            bien = txt.startswith("Je ne vois rien")
+            morceaux = [("Ton PC va bien." if not soucis else "Ton PC tourne bien.") if bien else txt]
+            if soucis:
+                morceaux.append("À regarder : " + " ; ".join(s[0].lower() + s[1:] for s in soucis[:3]) + ".")
+            if jours is None:
+                morceaux.append("Et tu n'as encore jamais fait de sauvegarde.")
+            elif jours > 14:
+                morceaux.append(f"Ta dernière sauvegarde date de {jours} jours.")
+            lang = self.cfg.get("langue", "fr")
+            self.say(" ".join((i18n.tr_to(x, lang) or x) if i18n else x for x in morceaux))
+            acts = [("🔎 Ce qui consomme", self.why_slow), ("🧹 Faire le ménage", self.smart_clean),
+                    ("💾 Sauvegarder", lambda: self.open_backup(start=True)),
+                    ("🛡️ Vérifier la sécurité", lambda: self._local_command("vérifie la sécurité de mon pc")),
+                    ("💽 Santé des disques", self.disks_health)]
+            if not IS_WIN:
+                acts.insert(3, ("⬆️ Mises à jour", self.open_updates))
+            self._drop_menu("🩺 Ton PC", acts)
+        self._bg(work, done)
+
+    # ---------- 🧰 routines « prépare mon PC pour… »
+    def preparer_pc(self, cle):
+        if not renforts or cle not in renforts.ROUTINES:
+            return
+        d = self._routine_dlg = renforts.make_routine_dialog(self, cle, self._routine_lancer)
+        d.show()
+        d.raise_()
+        d.activateWindow()
+        self.say("Voilà mon plan. Décoche ce que tu ne veux pas, puis « Vas-y ».")
+
+    def _routine_lancer(self, etapes):
+        faits = []
+        dossier = renforts.dernier_dossier()
+        kw = {"creationflags": plateforme.CREATE_NO_WINDOW} if IS_WIN else {"start_new_session": True}
+        for e in etapes:
+            try:
+                if e == "concentration":
+                    self.set_focus(90)
+                elif e == "fin_concentration":
+                    self.set_focus(0)
+                elif e == "editeur":
+                    ed = renforts.editeur()
+                    if ed:
+                        subprocess.Popen([ed, str(dossier)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                         cwd=str(dossier), **kw)
+                elif e == "terminal":
+                    if IS_WIN:
+                        subprocess.Popen(["cmd", "/c", "start", "cmd", "/k", "cd", "/d", str(dossier)], **kw)
+                    elif gestionpc:
+                        gestionpc.terminal(f"cd {shlex.quote(str(dossier))}; exec ${{SHELL:-bash}}")
+                elif e == "lofi":
+                    self._local_command("je veux écouter du lofi")
+                elif e == "pomodoro":
+                    self.start_pomodoro(25)
+                elif e == "aujourdhui":
+                    self.open_aujourdhui()
+                elif e in ("performance", "economie") and gestionpc:
+                    if gestionpc.power_profile("performance" if e == "performance" else "power-saver") is None:
+                        continue
+                elif e == "steam":
+                    exe = shutil.which("steam")
+                    if exe:
+                        subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+                    elif IS_WIN:
+                        os.startfile("steam://open/main")
+                    else:
+                        subprocess.Popen(["xdg-open", "steam://open/main"], stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, **kw)
+                elif e == "discrete":
+                    self.set_mute(120)
+                faits.append(e)
+            except Exception:
+                log_error(f"routine : {e}")
+        if "discrete" not in faits:
+            self.say("C'est prêt ! 🚀" if faits else "Je n'ai rien pu préparer, désolée.")
+
+    # ---------- 🌐 internet, sur demande
+    def resume_page(self, url=""):
+        if not pratique:
+            return
+        url = url or pratique.find_url(self._selection_text(), QApplication.clipboard().text())
+        if not url:
+            return self.say("Copie l'adresse de la page (Ctrl+L puis Ctrl+C dans le navigateur), puis "
+                            "dis-moi « résume cette page ».")
+        if not self.cfg.get("web", True):
+            return self.say("Internet est coupé dans mes réglages (Vie privée) : je ne peux pas ouvrir la page.")
+        self.say("J'ouvre la page et je te la résume…")
+
+        def work():
+            kind, data = pratique.fetch_page(url)
+            if kind == "pdf":
+                return "", pratique.pdf_bytes_text(data)
+            return pratique.page_text(data)
+
+        def then(r):
+            if isinstance(r, Exception):
+                return self.say(f"Je n'arrive pas à ouvrir la page : {str(r)[:80]}")
+            title, text = r
+            if len(text) < 80:
+                return self.say("Je n'ai pas trouvé de texte sur cette page.")
+            self.text_tool("resumer", (f"{title}\n\n" if title else "") + text)
+        self._bg(work, then)
+
+    def veille_ajouter(self, sujet):
+        sujet = sujet.strip(" .!?«»\"'")
+        if not sujet:
+            return self.say("Sur quel sujet ? Par exemple « surveille l'actu sur les jeux vidéo ».")
+        v = self.cfg.setdefault("veilles", [])
+        if any(x["sujet"].lower() == sujet.lower() for x in v):
+            return self.say(f"Je surveille déjà « {sujet} ».")
+        v.append({"sujet": sujet, "jour": "", "vus": []})
+        save_config(self.cfg)
+        self.say(f"D'accord ! Une fois par jour, je regarde s'il y a du nouveau sur « {sujet} » (internet) et je te "
+                 "le mets dans tes notifications. « Arrête la veille sur … » pour l'enlever.")
+        QTimer.singleShot(2000, lambda: self._veille_tick(force=True))
+
+    def veille_retirer(self, sujet):
+        v = self.cfg.get("veilles", [])
+        reste = [x for x in v if sujet.lower() not in x["sujet"].lower()]
+        if len(reste) == len(v):
+            return self.say("Je ne surveillais pas ce sujet.")
+        self.cfg["veilles"] = reste
+        save_config(self.cfg)
+        self.say("C'est fait, je ne surveille plus ce sujet.")
+
+    def _veille_tick(self, force=False):
+        v = self.cfg.get("veilles") or []
+        jour = time.strftime("%Y-%m-%d")
+        a_faire = [x for x in v if force or x.get("jour") != jour]
+        if not a_faire or not suivi or not self.cfg.get("web", True) or self.__dict__.get("_veille_busy"):
+            return
+        self._veille_busy = True
+        lang = (self.cfg.get("langue", "fr") or "fr")[:2]
+
+        def work():
+            out = []
+            for x in a_faire:
+                try:
+                    out.append((x, suivi.news(x["sujet"], 5, lang) or []))
+                except Exception:
+                    out.append((x, None))
+            return out
+
+        def done(res):
+            self._veille_busy = False
+            if isinstance(res, Exception):
+                return
+            for x, arts in res:
+                if arts is None:
+                    continue
+                x["jour"] = jour
+                vus = set(x.get("vus", []))
+                neufs = [a for a in arts if a.get("titre") and hashlib.sha1(a["titre"].encode()).hexdigest()[:12] not in vus]
+                x["vus"] = (x.get("vus", []) + [hashlib.sha1(a["titre"].encode()).hexdigest()[:12] for a in neufs])[-60:]
+                if neufs and vus:                          # (le tout premier passage sert juste de point de départ)
+                    for a in neufs[:3]:
+                        self.notifier(f"Du nouveau sur « {x['sujet']} » : {a['titre']}", "📰", a.get("lien", ""))
+            save_config(self.cfg)
+        self._bg(work, done)
+
+    def prix_ajouter(self, url=""):
+        if not renforts or not pratique:
+            return
+        url = url or pratique.find_url(self._selection_text(), QApplication.clipboard().text())
+        if not url:
+            return self.say("Copie l'adresse de la page du produit (Ctrl+L puis Ctrl+C), puis redis-moi "
+                            "« surveille le prix ».")
+        if not self.cfg.get("web", True):
+            return self.say("Internet est coupé dans mes réglages (Vie privée).")
+        self.say("Je regarde le prix…")
+
+        def work():
+            kind, data = pratique.fetch_page(url)
+            page = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
+            return renforts.prix_page(page)
+
+        def done(r):
+            if isinstance(r, Exception):
+                return self.say(f"Je n'arrive pas à ouvrir la page : {str(r)[:80]}")
+            prix, dev, titre = r
+            if not prix:
+                return self.say("Je ne trouve pas de prix sûr sur cette page, désolée (certains sites le cachent).")
+            lst = self.cfg.setdefault("prix_suivis", [])
+            lst[:] = [x for x in lst if x["url"] != url]
+            lst.append({"url": url, "titre": titre or url[:60], "prix": prix, "devise": dev,
+                        "jour": time.strftime("%Y-%m-%d")})
+            save_config(self.cfg)
+            self.say(f"C'est noté : « {(titre or 'ce produit')[:60]} » est à {renforts.montant(prix, dev)}. Je regarde "
+                     "une fois par jour et je te préviens s'il baisse. (« mes prix suivis » pour la liste.)")
+        self._bg(work, done)
+
+    def prix_liste(self):
+        lst = self.cfg.get("prix_suivis") or []
+        if not lst:
+            return self.say("Je ne surveille aucun prix. Copie l'adresse d'un produit et dis « surveille le prix ».")
+        acts = [(f"🔗 {x['titre'][:40]} — {renforts.montant(x['prix'], x.get('devise', 'EUR'))}",
+                 lambda u=x["url"]: QDesktopServices.openUrl(QUrl(u))) for x in lst]
+        acts.append(("🗑️ Ne plus rien surveiller", lambda: (self.cfg.__setitem__("prix_suivis", []), save_config(self.cfg),
+                                                           self.say("C'est fait."))))
+        self._drop_menu("💸 Prix suivis", acts)
+
+    def _prix_tick(self):
+        lst = self.cfg.get("prix_suivis") or []
+        jour = time.strftime("%Y-%m-%d")
+        a_faire = [x for x in lst if x.get("jour") != jour]
+        if not a_faire or not renforts or not pratique or not self.cfg.get("web", True) \
+                or self.__dict__.get("_prix_busy"):
+            return
+        self._prix_busy = True
+
+        def work():
+            out = []
+            for x in a_faire:
+                try:
+                    kind, data = pratique.fetch_page(x["url"])
+                    page = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
+                    out.append((x, renforts.prix_page(page)[0]))
+                except Exception:
+                    out.append((x, None))
+            return out
+
+        def done(res):
+            self._prix_busy = False
+            if isinstance(res, Exception):
+                return
+            for x, p in res:
+                if not p:
+                    continue
+                x["jour"] = jour
+                if p < x["prix"] - 0.009:
+                    self.notifier(f"Le prix de « {x['titre'][:50]} » a baissé : {renforts.montant(p, x.get('devise', 'EUR'))} "
+                                  f"au lieu de {renforts.montant(x['prix'], x.get('devise', 'EUR'))} !", "💸", x["url"])
+                x["prix"] = p
+            save_config(self.cfg)
+        self._bg(work, done)
+
+    def _renforts_tick(self):
+        """Toutes les heures : veille, prix (seulement ce que tu as demandé), nouveautés au démarrage."""
+        try:
+            self._veille_tick()
+            self._prix_tick()
+            self._surveiller_nouveautes()
+        except Exception:
+            log_error("renforts")
+
+    def _surveiller_nouveautes(self):
+        if not renforts or not self.cfg.get("surveiller_nouveautes", True) or self.__dict__.get("_nouv_busy"):
+            return
+        self._nouv_busy = True
+
+        def work():
+            auto = renforts.demarrage_auto()
+            ports = []
+            try:
+                import vieprivee
+                ports = sorted({f"{p['port']}" + (f" ({p['prog']})" if p.get("prog") else "")
+                                for p in vieprivee.listening_ports() if p.get("expose")})
+            except Exception:
+                pass
+            return auto, ports
+
+        def done(r):
+            self._nouv_busy = False
+            if isinstance(r, Exception):
+                return
+            auto, ports = r
+            st = self.cfg.setdefault("surveillance", {})
+            for n in renforts.nouveautes(st.get("auto"), auto):
+                self.notifier(f"Un nouveau programme démarre tout seul avec ta session : « {n} ». Si tu ne le "
+                              "connais pas, vérifie-le.", "🛰️", "securite")
+            for n in renforts.nouveautes(st.get("ports"), ports):
+                self.notifier(f"Un nouveau port est ouvert vers le réseau : {n}. Si ce n'est pas toi, vérifie-le "
+                              "(« quels ports sont ouverts ? »).", "🛰️", "ports")
+            st["auto"], st["ports"] = auto, ports
+            save_config(self.cfg)
+        self._bg(work, done)
+
+    def why_slow(self, muet=False):
+        if not muet:
+            self.say("Je regarde ce qui se passe…")
 
         def done(res):
             if isinstance(res, Exception):
-                return self.say(f"Je n'arrive pas à analyser le PC : {str(res)[:80]}")
+                return None if muet else self.say(f"Je n'arrive pas à analyser le PC : {str(res)[:80]}")
             txt, suspects, by_cpu, by_ram = res
-            self.say(txt)
+            if not muet:
+                self.say(txt)
             self.procs_win = gestionpc.make_procs_window(self, txt, by_cpu, by_ram)
             self.procs_win.show()
         self._bg(gestionpc.why_slow, done)
@@ -12490,10 +13113,12 @@ class Companion(QWidget):
     def _morning_news(self, res):
         if isinstance(res, Exception) or not res:
             return
-        lines = [f"{lab} : {items[0]['titre']}" for lab, items in res.items() if items and items[0].get("lien")]
+        arts = [(lab, items[0]["titre"]) for lab, items in res.items() if items and items[0].get("lien")]
+        lines = [f"{lab} : {t}" for lab, t in arts]
         if lines:
-            QTimer.singleShot(12000, lambda: self.say("📰 Les actus du matin — " + " · ".join(lines[:2]) +
-                                                      ". (Clic droit → Actus et suivis pour en voir plus.)"))
+            texte = (parole.enchainer(arts[:2], "fr", "📰 Les actus du matin.") if parole
+                     else "📰 Les actus du matin — " + " · ".join(lines[:2]) + ".")
+            QTimer.singleShot(12000, lambda: self.say(texte + " (Clic droit → Actus et suivis pour en voir plus.)"))
 
     def _sleep_tick(self, now, mono, q):
         if not self.cfg.get("q_sommeil", True) or self.fs_hidden:
@@ -12947,7 +13572,11 @@ class Companion(QWidget):
                 intro = f"Les derniers titres de {src[5:]}. "
             else:
                 intro = f"Voici l'actu{' sur ' + sujet if sujet else ' de tes sites'}. "
-            spoken = intro + " ".join(f"{site} : {a['titre'].rstrip('.')}." for site, a in arts[:n])
+            if parole:                                   # enchaîné comme une revue de presse, pas débité
+                spoken = parole.enchainer([(site, a["titre"]) for site, a in arts[:n]], "fr", intro.strip()) + \
+                    (" " + parole.fin_lecture("fr") if n > 1 else "")
+            else:
+                spoken = intro + " ".join(f"{site} : {a['titre'].rstrip('.')}." for site, a in arts[:n])
             self._show_text("📰 L'actu" + (f" — {sujet}" if sujet else ""),
                             "\n\n".join(f"{site}\n{a['titre']}\n{a.get('lien', '')}" for site, a in arts),
                             "Dis « ouvre l'article » pour lire le premier. Tes sites : Au quotidien → Actus et suivis.")
@@ -13549,18 +14178,35 @@ class Companion(QWidget):
 
     # ---------- effets à l'écran (neige, feuilles…)
     def _overlay_tick(self):
-        want = fun.wanted_effect(self.cfg, on_battery=self.battery_saving())
-        if getattr(self, "_overlay_force", None) is not None:
-            want = self._overlay_force
-        if self.fs_hidden or getattr(self, "sleeping", False) and want != getattr(self, "_overlay_force", None):
+        """Neige, feuilles… : une minute quand tu le demandes ; tout seul (fêtes), 40 s au plus toutes les 2 h.
+        Jamais sans fin."""
+        if not fun:
+            return
+        now = time.monotonic()
+        ov = self.overlay
+        if ov is not None and getattr(ov, "fini", False):
+            self.overlay = ov = None
+            if getattr(self, "_overlay_force", None):
+                self._overlay_force = None
+                self._overlay_auto_t = now
+        force = getattr(self, "_overlay_force", None)
+        want = force if force is not None else fun.wanted_effect(self.cfg, on_battery=self.battery_saving())
+        if self.fs_hidden or (getattr(self, "sleeping", False) and not force):
             want = ""
-        cur = self.overlay.kind if self.overlay else ""
+        cur = ov.kind if ov is not None else ""
         if want == cur:
             return
+        if not want:
+            return self.stop_overlay(keep_force=True)
+        if force is None and now - self.__dict__.get("_overlay_auto_t", -1e9) < 7200:
+            return
         self.stop_overlay(keep_force=True)
-        if want:
-            self.overlay = fun.Overlay(want, count=40 if want in ("automne", "halloween", "ete") else 70)
-            self.overlay.show()
+        self.overlay = fun.Overlay(want, count=40 if want in ("automne", "halloween", "ete") else 70,
+                                   duration=60 if force else 40)
+        self.overlay.show()
+        if force is None:
+            self._overlay_auto_t = now
+        QTimer.singleShot((60 if force else 40) * 1000 + 15000, self._overlay_tick)
 
     def stop_overlay(self, keep_force=False):
         if not keep_force:
@@ -13692,10 +14338,14 @@ class Companion(QWidget):
                 self.cfg[k] = r[k]
         if r.get("prenom"):
             self.cfg["prenom"] = r["prenom"]
+        if "genre" in r:
+            self.cfg["genre"] = r["genre"]
         if "ronds_toujours" in r:
             self.cfg["ronds_affichage"] = "toujours" if r["ronds_toujours"] else "clic"
         self.cfg["assistant_fait"] = True
         save_config(self.cfg)
+        if demo and not self.cfg.get("demo_proposee"):
+            QTimer.singleShot(9000, self.proposer_demo)          # 🎬 juste après les premiers réglages
         if r.get("theme") and r["theme"] != self.cfg.get("theme"):
             try:
                 self.set_theme(r["theme"])
@@ -13947,6 +14597,7 @@ class Companion(QWidget):
         m.addAction(rac(tr_("🎡 La roue de Viki autour de la souris (Meta+Alt+Espace)")), self.roue_curseur)
         if not (curseur_windows and self.cfg.get("roue_raccourci_win")):
             m.addAction(rac(tr_("⌨️ Activer le raccourci Meta+Alt+Espace…")), self.curseur_raccourci)
+        m.addAction(tr_("📖 Comment ça marche ?"), self.ouvrir_tuto_curseur)
         b = m.addAction(tr_("🖱️ Ouvrir la roue avec les deux boutons de la souris"))
         b.setCheckable(True)
         b.setChecked(bool(self.cfg.get("roue_deux_boutons")) and bool(self.__dict__.get("_accord")))
@@ -14064,9 +14715,11 @@ class Companion(QWidget):
             log_error("visage pour le curseur")
             return None
 
-    def curseur_activer(self, demander=True):
+    def curseur_activer(self, demander=True, silencieux=False):
         def go():
             av = self._avatar_viki()
+            self.cfg["curseur_viki_auto"] = True
+            save_config(self.cfg)
 
             def work():
                 return curseur_viki.activer(av)
@@ -14080,6 +14733,8 @@ class Companion(QWidget):
                 if isinstance(r, Exception) or not r[0]:
                     detail = str(r)[:120] if isinstance(r, Exception) else (r[1] or "")
                     log_error("curseur : " + detail) if detail else None
+                    if silencieux:
+                        return
                     return self.say("Je n'ai pas réussi à changer le curseur sur ce bureau, désolée."
                                     + (f" ({detail[:100]})" if detail else ""))
                 if not demander:
@@ -14093,7 +14748,53 @@ class Companion(QWidget):
         self.ask_yes("Je remplace ton pointeur de souris par le mien (rose, avec mon visage à côté) ? Tu pourras "
                      "remettre l'ancien quand tu veux. (oui / non)", go)
 
+    def _curseur_demarrage(self):
+        """💖 Au démarrage : son curseur et sa roue sont là tout de suite (une seule annonce, la première fois)."""
+        try:
+            if not curseur_viki.actif():
+                self.curseur_activer(demander=False, silencieux=True)
+            if not curseur_windows and not self.cfg.get("curseur_raccourci_fait"):
+                self.cfg["curseur_raccourci_fait"] = True
+                save_config(self.cfg)
+                self.curseur_raccourci(silencieux=True)
+            if not self.cfg.get("tuto_curseur_vu") and self.cfg.get("tuto_vu"):
+                QTimer.singleShot(2500, lambda: self.apres_focus(lambda: self.ouvrir_tuto_curseur(auto=True)))
+            # (sinon : il vient juste après le grand tuto de bienvenue)
+        except Exception:
+            log_error("curseur au démarrage")
+
+    def ouvrir_tuto_curseur(self, auto=False):
+        """🖱️ Le petit tuto du curseur et de la roue (tout seul la première fois, puis sur demande)."""
+        try:
+            import tuto
+        except Exception:
+            return log_error("tuto curseur")
+        if auto and (self.cfg.get("tuto_curseur_vu") or GUEST):
+            return
+        t = self.__dict__.get("_tuto")
+        if t is not None:
+            try:
+                if t.isVisible():
+                    return
+            except RuntimeError:
+                pass
+        t = self._tuto = tuto.Tuto(icon_family(), tuto.PAGES_CURSEUR)
+        g = self.frameGeometry()
+        ecran = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        x = g.right() + 12 if g.right() + 12 + t.width() <= ecran.right() else g.left() - t.width() - 12
+        y = min(max(ecran.top() + 10, g.center().y() - t.height() // 2), ecran.bottom() - t.height() - 10)
+        t.move(max(ecran.left() + 10, x), y)
+        t.essayer.connect(lambda act: self.roue_curseur() if act == "roue" else
+                          self.mode_curseur_menu() if act == "curseur" else None)
+        t.ferme.connect(lambda: (self.cfg.__setitem__("tuto_curseur_vu", True), save_config(self.cfg)))
+        t.show()
+        t.raise_()
+        t.activateWindow()
+        return True
+
     def curseur_remettre(self):
+        self.cfg["curseur_viki_auto"] = False
+        save_config(self.cfg)
         ok = curseur_viki.remettre()
         self.say("Ton curseur d'avant est revenu." if ok else "Je n'ai pas réussi à remettre ton curseur, désolée.")
 
@@ -14199,7 +14900,9 @@ class Companion(QWidget):
         y = min(max(ecran.top() + 10, g.center().y() - t.height() // 2), ecran.bottom() - t.height() - 10)
         t.move(max(ecran.left() + 10, x), y)
         t.essayer.connect(self._tuto_essayer)
-        t.ferme.connect(lambda: (self.cfg.__setitem__("tuto_vu", True), save_config(self.cfg)))
+        t.ferme.connect(lambda: (self.cfg.__setitem__("tuto_vu", True), save_config(self.cfg),
+                                 QTimer.singleShot(1500, lambda: self.ouvrir_tuto_curseur(auto=True))
+                                 if curseur_viki and self.cfg.get("curseur_viki_auto", True) else None))
         t.show()
         t.raise_()
         t.activateWindow()
@@ -14353,6 +15056,8 @@ class Companion(QWidget):
     def auto(self, cle):
         """Avant un message spontané : True si elle peut le dire (et retient lequel, pour « ne me dis plus ça »)."""
         if self.muet(cle) or self.__dict__.get("_reunion"):    # 📞 en appel : rien de spontané
+            return False
+        if self.__dict__.get("_jeu_pc") and self.cfg.get("mode_jeu", True):   # 🎮 un jeu Steam : discrète
             return False
         self._auto_attente = (cle, time.monotonic())      # retenu seulement si elle parle juste après
         return True
@@ -15519,9 +16224,12 @@ class Companion(QWidget):
             return
         if clic_fichiers.installe():
             return self.ask_yes("« Viki » est déjà dans le clic droit de tes fichiers. Je l'enlève ? (oui / non)",
-                                lambda: (clic_fichiers.retirer(), self.say("C'est enlevé.")))
+                                lambda: (clic_fichiers.retirer(), self.cfg.__setitem__("clic_fichiers_retire", True),
+                                         save_config(self.cfg), self.say("C'est enlevé.")))
 
         def go():
+            self.cfg["clic_fichiers_retire"] = False
+            save_config(self.cfg)
             faits = clic_fichiers.installer()
             self.say(("C'est fait ! Fais un clic droit sur un fichier → « Viki » (" + ", ".join(faits) + ").")
                      if faits else "Je n'ai pas trouvé Dolphin, Nautilus ou Nemo sur ce PC.")
@@ -15862,7 +16570,8 @@ class Companion(QWidget):
                 self.confetti(8)
             else:
                 self.set_overlay(k.get(w, "halloween"))
-            self.say("Et voilà ! (« arrête la neige » pour l'enlever)" if w != "confettis" else "Youpi ! 🎉")
+            self.say("Et voilà, pendant une minute ! (« arrête la neige » pour l'enlever avant)" if w != "confettis"
+                     else "Youpi ! 🎉")
             return True
         if re.search(r"\b(?:arrete|enleve|stop|coupe|retire)\w* (?:la |les |l'?)?(?:neige|feuilles|petales|lucioles|"
                      r"chauves?-souris|coeurs|effets?)\b", ta):
@@ -16055,8 +16764,9 @@ class Companion(QWidget):
         pointent vers cette version de Viki (même si l'AppImage a été déplacée ou renommée)."""
         if IS_WIN:                                         # Windows : le clic droit suit Viki.exe s'il a bougé
             try:
-                if clic_fichiers and clic_fichiers.installe() and not clic_fichiers.a_jour():
-                    clic_fichiers.installer()
+                if clic_fichiers and (not clic_fichiers.installe() and not self.cfg.get("clic_fichiers_retire")
+                                      or clic_fichiers.installe() and not clic_fichiers.a_jour()):
+                    clic_fichiers.installer()               # 🖱️ « Viki » dans le clic droit, dès le départ
             except Exception:
                 pass
             return
@@ -16071,10 +16781,13 @@ class Companion(QWidget):
         except Exception:
             log_error("démarrage auto")
 
+        retire = bool(self.cfg.get("clic_fichiers_retire"))
+
         def fond():
             try:
-                if clic_fichiers and clic_fichiers.installe() and not clic_fichiers.a_jour():
-                    clic_fichiers.installer()
+                if clic_fichiers and (not clic_fichiers.installe() and not retire
+                                      or clic_fichiers.installe() and not clic_fichiers.a_jour()):
+                    clic_fichiers.installer()               # 🖱️ « Viki » dans le clic droit, dès le départ
             except Exception:
                 pass
             try:
@@ -16158,6 +16871,7 @@ class Companion(QWidget):
             w = getattr(self, "nearby_win", None)
             if w is None:
                 self.nearby_win = w = autour.make_window(self)
+            w.map.hors_ligne = False                  # (après la démo : la vraie carte revient)
             w.show_results(me, "toi" if label == (pos.get("nom") or "toi") and not near else label,
                            places, kind, cuisine, rad)
             w.show()
@@ -17244,6 +17958,18 @@ class Companion(QWidget):
         add("concentration_min", lambda v: f"{v} min de concentration")
         add("rappels", lambda v: f"{v} rappel{'s' if v > 1 else ''}")
         add("caresses", lambda v: f"{v} caresse{'s' if v > 1 else ''}")
+        add("victoires", lambda v: f"{v} victoire{'s' if v > 1 else ''} aux jeux")
+        add("poissons", lambda v: f"{v} poisson{'s' if v > 1 else ''} pêché{'s' if v > 1 else ''}")
+        add("recoltes", lambda v: f"{v} récolte{'s' if v > 1 else ''} au jardin")
+        add("chansons", lambda v: f"{v} chanson{'s' if v > 1 else ''} inventée{'s' if v > 1 else ''} ensemble")
+        if souvenirs:
+            try:
+                n_alb = len(souvenirs.album_de_la_semaine(self))
+                if n_alb:
+                    lignes.append(f"{n_alb} nouveau{'x' if n_alb > 1 else ''} souvenir{'s' if n_alb > 1 else ''} "
+                                  "dans notre album")
+            except Exception:
+                pass
         if not lignes:
             return "Cette semaine on s'est peu vus… J'espère que tu vas bien ! On se rattrape la semaine prochaine ?"
         return ("📅 Notre semaine : " + ", ".join(lignes) + ". Merci d'être passé me voir !" +
@@ -17518,7 +18244,40 @@ class Companion(QWidget):
     # ---------- jouer avec elle
     GAMES = (("✊ Pierre, feuille, ciseaux", "pfc"), ("❓ Devinettes", "devinette"), ("🧠 Quiz", "quiz"),
              ("⭕ Morpion", "morpion"), ("🔢 Devine le nombre", "nombre"), ("🔴 Puissance 4", "p4"),
-             ("🪢 Pendu", "pendu"), ("🃏 Memory", "memory"))
+             ("🪢 Pendu", "pendu"), ("🃏 Memory", "memory"), ("⛀ Jeu de dames", "dames"),
+             ("🐴 Petits chevaux", "chevaux"), ("🂡 Bataille", "bataille"), ("🎴 Huit américain", "huit"))
+
+    def remplir_menu_jeux(self, m):
+        """🎮 Les jeux, directement dans le menu (sous-menu « Jouer avec elle »)."""
+        tr_ = (lambda t: i18n.tr(t)) if i18n else (lambda t: t)
+        fav = self.learn.favorite_games() if getattr(self, "learn", None) else []
+        games = sorted(self.GAMES, key=lambda g: fav.index(g[1]) if g[1] in fav else 99)
+        for i, (lab, k) in enumerate(games):
+            m.addAction(tr_(lab) + ("   ⭐" if i == 0 and fav and k == fav[0] else ""),
+                        lambda kk=k: QTimer.singleShot(0, lambda: self.start_game(kk)))
+        m.addSeparator()
+        m.addAction("🎣  " + tr_("À la pêche avec elle"), lambda: QTimer.singleShot(0, lambda: self.open_detente("peche")))
+        m.addAction("🌱  " + tr_("Jardiner avec elle"), lambda: QTimer.singleShot(0, lambda: self.open_detente("jardin")))
+        if karaoke:
+            m.addAction("🎤  " + tr_("Karaoké avec elle"), lambda: QTimer.singleShot(0, self.open_karaoke))
+        if souvenirs:
+            m.addAction("📸  " + tr_("Notre album"), lambda: QTimer.singleShot(0, self.open_album))
+        p_ = saisons.periode() if saisons else ""
+        if p_ in ("avent", "noel") and saisons:
+            m.addAction("🎄  " + tr_("Calendrier de l'Avent"), lambda: QTimer.singleShot(0, self.open_avent))
+        if p_ == "paques" and saisons:
+            m.addAction("🥚  " + tr_("Chasse aux œufs"), lambda: QTimer.singleShot(0, self.chasse_oeufs))
+        m.addSeparator()
+        m.addAction("🎲  " + tr_("Au hasard"), lambda: QTimer.singleShot(0, lambda: self.start_game(random.choice(self.GAMES)[1])))
+        a = m.addAction("🔊  " + tr_("Sons des jeux"))
+        a.setCheckable(True)
+        a.setChecked(bool(self.cfg.get("sons_jeux", True)))
+        a.toggled.connect(lambda on: (self.cfg.__setitem__("sons_jeux", bool(on)), save_config(self.cfg),
+                                      self.son("bon") if on else None))
+        a = m.addAction("✋  " + tr_("Main pour déplacer les pièces"))
+        a.setCheckable(True)
+        a.setChecked(bool(self.cfg.get("main_jeux", True)))
+        a.toggled.connect(lambda on: (self.cfg.__setitem__("main_jeux", bool(on)), save_config(self.cfg)))
 
     def play_menu(self):
         if not extras:
@@ -17558,6 +18317,13 @@ class Companion(QWidget):
                     mails.save(s)
                     continue
                 new = mails.unread(s, limit=10, since_uid=int(s.get("vu", 0)))
+                try:
+                    n = mails.nb_non_lus(s)
+                    if n != self.__dict__.get("_mails_n"):
+                        self._mails_n = n
+                        self.bridge.bg_done.emit(lambda _x=None: self._rebuild_menus(), None)
+                except Exception:
+                    pass
                 if new:
                     s["vu"] = max(m["uid"] for m in new)
                     mails.save(s)
@@ -17600,13 +18366,14 @@ class Companion(QWidget):
             return self.say("Il me manque le fichier mails.py.")
         s = mails.load()
         if not s.get("adresse") or not s.get("mdp"):
-            self.say("Connecte d'abord ta boîte mail : Réglages → Assistant → Mails.")
-            return self.open_settings_page("Assistant")
+            return self.connecter_mails()
         self.say("Je regarde tes mails…")
 
         def done(res):
             if isinstance(res, Exception):
                 return self.say("Je n'arrive pas à lire tes mails : " + mails.explain(res))
+            self._mails_n = len(res)
+            self._rebuild_menus()
             if not res:
                 return self.say("Aucun mail non lu. Ta boîte est tranquille !")
             if read:
@@ -17617,6 +18384,101 @@ class Companion(QWidget):
                 self.mail_win = MailWindow(self, res)
                 self.mail_win.show()
         self._bg(lambda: mails.unread(s, limit=25, body=True), done)
+
+    def ouvrir_mails(self):
+        self.mail_check(read=False)
+
+    def connecter_mails(self):
+        """📧 Connecter sa boîte en 3 étapes : l'adresse (je reconnais la messagerie), le mot de passe
+        d'application (je t'ouvre la bonne page), et « Se connecter »."""
+        if not mails:
+            return
+        w = self.__dict__.get("mail_cnx")
+        if w is not None and w.isVisible():
+            return w.raise_()
+        from PyQt6.QtWidgets import QLineEdit
+        tr_ = (lambda t: i18n.tr(t)) if i18n else (lambda t: t)
+        w = self.mail_cnx = QWidget(None, Qt.WindowType.Window)
+        w.setWindowTitle("📧 " + tr_("Connecter ma boîte mail"))
+        w.resize(470, 420)
+        v = QVBoxLayout(w)
+        v.setSpacing(10)
+        t = QLabel("<b style='font-size:14pt'>📧 " + tr_("Connecter ma boîte mail") + "</b>")
+        v.addWidget(t)
+        i = QLabel(tr_("Je relève tes mails directement depuis ton PC, sans passer par un autre serveur. Je ne "
+                       "marque rien comme lu, et ton mot de passe reste dans un fichier que toi seul peux lire."))
+        i.setWordWrap(True)
+        v.addWidget(i)
+        v.addWidget(QLabel("<b>1.</b> " + tr_("Ton adresse")))
+        adr = QLineEdit(mails.load().get("adresse", ""))
+        adr.setPlaceholderText("toi@gmail.com")
+        v.addWidget(adr)
+        four = QLabel("")
+        four.setWordWrap(True)
+        v.addWidget(four)
+        v.addWidget(QLabel("<b>2.</b> " + tr_("Ton mot de passe d'application")))
+        b_page = QPushButton("🔑 " + tr_("Créer mon mot de passe d'application"))
+        v.addWidget(b_page)
+        mdp = QLineEdit()
+        mdp.setEchoMode(QLineEdit.EchoMode.Password)
+        mdp.setPlaceholderText(tr_("colle-le ici"))
+        v.addWidget(mdp)
+        v.addWidget(QLabel("<b>3.</b> " + tr_("C'est tout !")))
+        go = QPushButton("✅ " + tr_("Se connecter"))
+        go.setDefault(True)
+        go.setMinimumHeight(38)
+        v.addWidget(go)
+        etat = QLabel("")
+        etat.setWordWrap(True)
+        v.addWidget(etat)
+        v.addStretch(1)
+        st = {"k": "", "srv": ""}
+
+        def maj(*_):
+            k, srv = mails.deviner(adr.text())
+            st["k"], st["srv"] = k, srv
+            if k == "microsoft":
+                four.setText("⚠️ " + tr_("Outlook / Hotmail ne sont pas pris en charge : Microsoft n'accepte plus "
+                                         "les mots de passe d'application."))
+            elif k == "autre":
+                four.setText("ℹ️ " + tr_("Messagerie : je vais essayer le serveur") + f" {srv}")
+            elif k:
+                f = mails.FOURNISSEURS[k]
+                four.setText(f"✓ <b>{f[0]}</b> — {tr_(f[3])}")
+            else:
+                four.setText("")
+            ok = k in mails.FOURNISSEURS and k != "autre" and bool(mails.FOURNISSEURS[k][4])
+            b_page.setVisible(ok)
+            go.setEnabled(bool(k) and k != "microsoft")
+        adr.textChanged.connect(maj)
+        b_page.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(mails.FOURNISSEURS[st["k"]][4])))
+
+        def connecter():
+            k = st["k"]
+            d = mails.load()
+            d.update(fournisseur=k, adresse=adr.text().strip(), mdp=mdp.text().strip(),
+                     serveur=st["srv"] if k == "autre" else "", port=mails.FOURNISSEURS[k][2],
+                     actif=True, vu=-1)
+            go.setEnabled(False)
+            etat.setText(tr_("Connexion…"))
+
+            def fin(r):
+                go.setEnabled(True)
+                if isinstance(r, Exception) or not r[0]:
+                    return etat.setText("❌ " + (mails.explain(r) if isinstance(r, Exception) else str(r[1])))
+                mails.save(d)
+                etat.setText("✅ " + tr_("Connecté !"))
+                self.say("C'est connecté ! Je te préviendrai des nouveaux mails. Dis « mes mails » quand tu veux.")
+                QTimer.singleShot(900, w.close)
+                QTimer.singleShot(1200, lambda: self.mail_check(read=False))
+            self._bg(lambda: mails.test(d), fin)
+        go.clicked.connect(connecter)
+        mdp.returnPressed.connect(connecter)
+        maj()
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        self.say("Connectons ta boîte mail : ton adresse, puis un mot de passe d'application, et c'est parti !")
 
     def mail_read(self, m):
         intro = f"Mail de {m['de']}, sujet : {m['sujet']}."
@@ -17748,7 +18610,8 @@ class Companion(QWidget):
                 and (p.suffix.lower() in (".epub", ".fb2") or p.stat().st_size > 30000):
             self.say("Un livre ? Je te le lis ?")
             acts = [("📖 Me le lire (mode lecture)", lambda: self.open_reader(str(p), autoplay=True)),
-                    ("📖 L'ouvrir en mode lecture", lambda: self.open_reader(str(p)))]
+                    ("📖 L'ouvrir en mode lecture", lambda: self.open_reader(str(p))),
+                    ("🌍 Le traduire", lambda: self.traduire_livre(str(p)))]
             if self.ollama_ok:
                 acts.append(("📄 Le résumer (début)", lambda: self.text_tool("resumer", self._read_text_file(p))))
             return self._drop_menu(f"📖 {name}", acts)
@@ -18823,6 +19686,9 @@ class Companion(QWidget):
             r = self._aides_commande(text, ta)
             if r:
                 return True
+        if curseur_viki and re.search(r"\b(?:tuto|tutoriel|tutorial)\b.*\b(?:curseur|roue|cursor|wheel)\b|"
+                                     r"\b(?:curseur|roue|cursor|wheel)\b.*\b(?:tuto|tutoriel|tutorial|comment ca marche|how)\b", ta):
+            return bool(self.ouvrir_tuto_curseur())
         if re.search(r"^(?:(?:montre[- ]moi |ouvre |relance |revoir )?(?:le |ton )?(?:tuto|tutoriel)(?: de viki)?|decouvrir viki|"
                      r"comment (?:tu marches|tu fonctionnes|ca marche)|show me the tutorial)\s*[?!.]*$", ta):
             return bool(self.ouvrir_tuto())
@@ -19950,26 +20816,29 @@ class Companion(QWidget):
         self.stat("jeux")
         if getattr(self, "learn", None):
             self.learn.note_game(kind)
-        if kind == "morpion":
-            if not self.morpion:
-                self.morpion = extras.MorpionWindow(self)
-            self.morpion.show()
-            self.morpion.raise_()
-            self.morpion.activateWindow()
-            self.say("Un morpion ? Je te préviens, je suis forte ! Tu commences.")
-            return
-        if kind in ("p4", "pendu", "memory"):
+        if kind in ("pfc", "nombre", "morpion", "p4", "pendu", "memory", "dames", "chevaux", "bataille", "huit"):
             try:
                 import jeux
             except Exception:
                 return self.say("Il me manque le fichier jeux.py pour ça.")
             w = self.__dict__.setdefault("jeux_win", {}).get(kind)
             if w is None:
-                w = self.jeux_win[kind] = {"p4": jeux.Puissance4, "pendu": jeux.Pendu, "memory": jeux.Memory}[kind](self)
+                w = self.jeux_win[kind] = {"p4": jeux.Puissance4, "pendu": jeux.Pendu, "memory": jeux.Memory,
+                                           "dames": jeux.Dames, "chevaux": jeux.PetitsChevaux,
+                                           "bataille": jeux.Bataille, "huit": jeux.HuitAmericain,
+                                           "morpion": jeux.Morpion, "pfc": jeux.PierreFeuilleCiseaux,
+                                           "nombre": jeux.DevineNombre}[kind](self)
             w.show()
             w.raise_()
             w.activateWindow()
-            self.say({"p4": "Un puissance 4 ? Je prends les rouges !", "pendu": "J'ai choisi un mot… À toi de deviner !",
+            self.say({"morpion": "Un morpion ? Je te préviens, je suis forte !",
+                      "pfc": "Pierre, feuille, ciseaux ! Le premier à 3 manches gagne.",
+                      "nombre": "J'ai choisi un nombre… À toi de le trouver !",
+                      "p4": "Un puissance 4 ? Je prends les rouges !", "pendu": "J'ai choisi un mot… À toi de deviner !",
+                      "dames": "Une partie de dames ! Tu as les blancs, tu commences.",
+                      "chevaux": "Les petits chevaux ! Il faut un 6 pour sortir. Je prends les roses !",
+                      "bataille": "Une bataille ! Je bats les cartes… Retourne la tienne !",
+                      "huit": "Un huit américain ! Sept cartes chacun, le 8 change la couleur. À toi !",
                       "memory": "Memory ! Je te préviens, j'ai une bonne mémoire… enfin, presque."}[kind])
             return
         self.game = extras.Game(kind)
@@ -19977,7 +20846,323 @@ class Companion(QWidget):
         self.say(self.game.intro())
         QTimer.singleShot(300, self.open_input)
 
+    # ---------- 🎮 jouer en direct : elle s'assoit à côté du plateau et réagit à chaque moment fort
+    JEU_LIVE = {
+        "reflechit": ["Hmm… laisse-moi réfléchir.", "Voyons voir…", "Attends, je cherche le meilleur coup !"],
+        "joue_elle": ["À toi !", "Et hop ! À ton tour.", "Je tente ça…"],
+        "menace_toi": ["Ah non, je te vois venir !", "Oh là… tu prépares quelque chose, toi !", "Pas si vite !"],
+        "menace_elle": ["Hihi, attention à toi…", "J'ai une petite idée derrière la tête…", "Tu as vu ce que je prépare ?"],
+        "lettre_ok": ["Bien vu !", "Oui ! Elle y est.", "Bravo, continue !"],
+        "lettre_ko": ["Raté !", "Eh non, pas celle-là…", "Oups, une erreur de plus !"],
+        "presque": ["Tu y es presque !", "Plus que quelques lettres !"],
+        "paire_toi": ["Bien joué !", "Bravo, une paire pour toi !", "Tu as une sacrée mémoire !"],
+        "paire_elle": ["Une paire pour moi !", "Je m'en souvenais !", "Hihi, trouvée !"],
+        "rate_elle": ["Zut, je ne m'en souvenais plus…", "Oups, raté !", "Ah, je me suis trompée !"],
+        "rate_toi": ["Presque !", "Pas de chance !", "Retiens bien où elles sont…"],
+        "prise_toi": ["Aïe, tu m'as pris un pion !", "Bien vu, celle-là je ne l'avais pas vue venir…"],
+        "prise_elle": ["Hop, je prends !", "Désolée, celui-là est pour moi !"],
+        "dame_toi": ["Oh non, une dame pour toi !", "Bravo, ta première dame !"],
+        "dame_elle": ["Dame ! Hihi.", "J'ai une dame maintenant !"],
+        "six": ["Un six !", "Six ! Tu rejoues."],
+        "mange_toi": ["Oh non, retour à l'écurie pour mon cheval !", "Tu m'as mangée ! Pas gentil !"],
+        "mange_elle": ["Retour à l'écurie ! Hihi.", "Désolée, ton cheval rentre à la maison !"],
+        "arrive_toi": ["Un cheval arrivé pour toi !", "Bien joué, un de plus à l'arrivée !"],
+        "arrive_elle": ["Un de mes chevaux est arrivé !", "Et un cheval à la maison pour moi !"],
+        "peche_elle": ["J'en ai un !", "Regarde ce que j'ai pêché !", "Hop, un poisson pour moi !"],
+        "peche_elle_rare": ["Waouh, regarde ma prise ! Incroyable !"],
+        "peche_ratee_elle": ["Oh, il s'est échappé…", "Zut, raté !"],
+        "peche_toi": ["Bravo, joli poisson !", "Belle prise !", "Tu pêches mieux que moi !"],
+        "bataille": ["Bataille !", "Égalité… bataille !"],
+        "bataille_toi": ["Oh non, tu as gagné la bataille !", "Tu ramasses tout ! Pas juste !"],
+        "bataille_elle": ["J'ai gagné la bataille ! Hihi.", "Tout ça pour moi !"],
+        "pfc_toi": ["Bien joué !", "Ah, tu m'as eue !"],
+        "pfc_elle": ["Hihi, j'ai deviné !", "Je commence à te connaître !"],
+        "brulant": ["Tu brûles !", "Oh là, tu y es presque !"],
+        "niveau": ["D'accord, je change de niveau !", "Nouveau niveau, c'est parti !"],
+        "huit_elle": ["Un 8 ! Je change la couleur.", "Hop, un 8 : nouvelle couleur !"],
+        "pioche_elle": ["Je pioche…", "Rien pour moi, je pioche."],
+        "derniere_elle": ["Plus qu'une carte !", "Attention, il ne me reste qu'une carte !"],
+        "derniere_toi": ["Il ne te reste qu'une carte !", "Oh là, plus qu'une carte pour toi !"],
+        "jardin_arrose": ["Un peu d'eau pour toi, petite plante !", "J'arrose !", "Hop, à boire !"],
+        "jardin_recolte": ["Regarde, c'est mûr !", "Une belle récolte !"],
+        "jardin_plante": ["Je plante une petite salade, cadeau !"],
+        "jardin_merci": ["Merci de m'aider !", "Oh, tu l'as fait avant moi, merci !"],
+    }
+    JEU_IMPORTANT = {"menace_toi", "menace_elle", "paire_elle", "presque", "dame_toi", "dame_elle", "mange_toi",
+                     "mange_elle", "peche_elle_rare", "bataille", "derniere_elle", "derniere_toi", "huit_elle"}
+
+    def game_live(self, evt, fen=None):
+        now = time.monotonic()
+        if evt == "ouvre":
+            return self._jeu_placer(fen)
+        if evt == "ferme":
+            return self._jeu_retour(fen)
+        if evt in ("paire_elle", "menace_elle", "lettre_ko", "prise_elle", "dame_elle", "mange_elle", "arrive_elle"):
+            self.happy_until = now + 1.3
+        elif evt in ("menace_toi", "paire_toi", "rate_elle", "prise_toi", "dame_toi", "mange_toi", "six"):
+            self.surprise_until = now + 1.0
+        elif evt == "reflechit":
+            self.react = ("regarde", now)
+        lignes = self.JEU_LIVE.get(evt)
+        if not lignes or self.is_muted():
+            return
+        important = evt in self.JEU_IMPORTANT
+        if now - self.__dict__.get("_jeu_dit", 0.0) < (3.5 if important else 8.0):
+            return
+        if not important and random.random() > 0.45:
+            return
+        self._jeu_dit = now
+        self.say(random.choice(lignes))
+
+    def _jeu_placer(self, fen):
+        """Elle vient s'asseoir à côté du plateau (et reviendra à sa place après)."""
+        if fen is None or self.drag or self.fs_hidden:
+            return
+        if self.__dict__.get("_jeu_maison") is None:
+            self._jeu_maison = (self.x(), self.y())
+        self.perch_pause = time.monotonic() + 3600
+
+        def placer():
+            try:
+                g = fen.frameGeometry()
+            except RuntimeError:
+                return
+            scr = (self.app.screenAt(g.center()) or self.app.primaryScreen()).availableGeometry()
+            x = g.left() - self.W + self.margin + 10
+            if x < scr.left():
+                x = g.right() - self.margin - 10
+            y = min(scr.bottom() - self.H, g.bottom() - self.H + 20)
+            self.perch_target = (int(max(scr.left(), min(x, scr.right() - self.W))), int(max(scr.top(), y)))
+        QTimer.singleShot(350, placer)                    # (la fenêtre du jeu doit d'abord être posée)
+
+    def _jeu_retour(self, fen=None):
+        autres = [w for w in list(self.__dict__.get("jeux_win", {}).values()) + [self.__dict__.get("morpion")]
+                  if w is not None and w is not fen and w.isVisible()]
+        maison = self.__dict__.get("_jeu_maison")
+        if autres or maison is None:
+            return
+        self._jeu_maison = None
+        self.perch_pause = time.monotonic() + 5
+        self.perch_target = (int(maison[0]), int(maison[1]))
+
+    # =========================================================== 💗 ensemble : mémoire, album, fêtes, karaoké…
+    def _fenetre(self, attr, fabrique):
+        w = getattr(self, attr, None)
+        try:
+            if w is None or not w.isVisible():
+                w = fabrique()
+                setattr(self, attr, w)
+            w.show()
+            w.raise_()
+            w.activateWindow()
+        except Exception:
+            log_error(attr)
+        return w
+
+    def _ensemble_command(self, text):
+        t = _sans_accents(text.lower().strip().rstrip(" !?."))
+        actions = [
+            (r"^(lance|fais|montre)(-moi)? (la |une |ta )?(demo|visite guidee)|mode demo|montre[- ]moi tout ce que tu sais "
+             r"faire", self.start_demo, demo),
+            (r"^(arrete|stop)( la)? demo", self.stop_demo, demo),
+            (r"\bkaraoke\b|chante avec moi|invente (moi )?une (melodie|chanson)", self.open_karaoke, karaoke),
+            (r"\b(notre|mon|ton) album\b|nos (souvenirs|moments)|album (photo|souvenir)", self.open_album, souvenirs),
+            (r"calendrier de l'?avent|ouvre (la )?case du jour", self.open_avent, saisons),
+            (r"chasse aux (oeufs|œufs)", self.chasse_oeufs, saisons),
+            (r"\b(mets|remets|allume|affiche)\b.*\bguirlande", self.montrer_guirlande, saisons),
+            (r"\b(enleve|retire|eteins|cache|vire)\b.*\bguirlande", self.cacher_guirlande, saisons),
+            (r"ce que tu sais (de|sur) moi|qu'?est-ce que tu sais (de|sur) moi|ta memoire|tes souvenirs de moi",
+             self.open_memoire, souvenirs),
+            (r"(ouvre|montre)(-moi)? mon dossier perso|ou est mon (fichier|dossier) perso", self.open_dossier_perso, True),
+        ]
+        for rx, fn, ok in actions:
+            if ok and re.search(rx, t):
+                QTimer.singleShot(0, fn)
+                return True
+        return False
+
+    def open_memoire(self):
+        if souvenirs:
+            return self._fenetre("memoire_win", lambda: souvenirs.MemoireFenetre(self))
+
+    def open_album(self):
+        if souvenirs:
+            return self._fenetre("album_win", lambda: souvenirs.AlbumFenetre(self))
+
+    def souvenir(self, titre, image=None, emo="📸"):
+        """Un moment de plus dans l'album (victoire, belle prise, récolte…)."""
+        if souvenirs and not GUEST:
+            try:
+                souvenirs.ajouter(self, titre, image, emo)
+            except Exception:
+                log_error("album")
+
+    def open_avent(self):
+        if saisons:
+            return self._fenetre("avent_win", lambda: saisons.AventFenetre(self))
+
+    def montrer_guirlande(self, minutes=None):
+        if not saisons:
+            return
+        g = self.__dict__.get("_guirlande")
+        if g is None:
+            g = self._guirlande = saisons.Guirlande()
+        g.montrer(minutes or float(self.cfg.get("guirlande_minutes", 5)))
+
+    def cacher_guirlande(self):
+        g = self.__dict__.get("_guirlande")
+        if g is not None and g.isVisible():
+            g.disparaitre()
+
+    def chasse_oeufs(self):
+        if saisons:
+            if getattr(self, "_chasse", None):
+                self._chasse.fin()
+            self._chasse = saisons.ChasseOeufs(self)
+
+    def montrer_citrouille(self, on=True):
+        if not saisons:
+            return
+        c = getattr(self, "_citrouille", None)
+        if on and c is None:
+            c = self._citrouille = saisons.Citrouille(self)
+        if c is not None:
+            c.setVisible(on)
+
+    def open_karaoke(self):
+        if karaoke:
+            return self._fenetre("karaoke_win", lambda: karaoke.KaraokeFenetre(self))
+
+    def open_rangement(self):
+        if outils:                                         # la fenêtre de rangement qui existe déjà (aperçu + annuler)
+            return self.open_tidy(outils.user_dir("DESKTOP"))
+        if bureau:
+            return self._fenetre("rangement_win", lambda: bureau.RangementBureau(self))
+
+    def open_dossier_perso(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(CONFIG_DIR)))
+        self.say("Voilà ton dossier perso : tes réglages (config.json) et mes souvenirs (memoire.json).")
+
+    def start_demo(self):
+        if not demo:
+            return
+        if getattr(self, "_demo", None):
+            self._demo.arreter()
+        self._demo = demo.Demo(self)
+        self._demo.lancer()
+
+    def proposer_demo(self):
+        """La première fois : « Je te montre ce que je sais faire ? » — Oui / Non."""
+        if not demo or self.cfg.get("demo_proposee") or GUEST:
+            return
+        self.cfg["demo_proposee"] = True
+        save_config(self.cfg)
+        nom = self.char.get("name", "Viki")
+        self.say("Tu veux que je te montre tout ce que je sais faire ? Ça prend quelques minutes !")
+        b = QMessageBox(None)
+        b.setWindowTitle(f"🎬 {nom}")
+        b.setText(f"<b>{i18n.tr('Je te montre ce que je sais faire ?') if i18n else 'Je te montre ce que je sais faire ?'}"
+                  f"</b><br><br>" + (i18n.tr("Une petite visite guidée de quelques minutes : les jeux, la cuisine, "
+                                             "le karaoké, ton PC… Tu pourras l'arrêter quand tu veux, et la relancer "
+                                             "plus tard en disant « lance la démo ».") if i18n else ""))
+        oui = b.addButton("🎬 " + (i18n.tr("Oui, montre-moi !") if i18n else "Oui, montre-moi !"),
+                          QMessageBox.ButtonRole.YesRole)
+        b.addButton(i18n.tr("Non merci") if i18n else "Non merci", QMessageBox.ButtonRole.NoRole)
+        b.exec()
+        if b.clickedButton() is oui:
+            QTimer.singleShot(600, self.start_demo)
+        else:
+            self.say("D'accord ! Si tu changes d'avis, dis « lance la démo ». 😊")
+
+    def stop_demo(self):
+        if getattr(self, "_demo", None):
+            fini = not self._demo.actif
+            self._demo.arreter()
+            self._demo = None
+            if not fini:
+                self.say("D'accord, j'arrête la démo.")
+
+    def _ensemble_tick(self):
+        """Toutes les minutes environ : mode jeu, choses à suivre, fêtes, mails du matin."""
+        if GUEST:
+            return
+        mono, now = time.monotonic(), datetime.datetime.now()
+        aujourd = now.date().isoformat()
+        present = mono - self.last_interaction < 15 * 60
+        if demo and not self.cfg.get("demo_proposee") and self.cfg.get("assistant_fait") \
+                and not (getattr(self, "wizard", None) and self.wizard.isVisible()) and not self.fs_hidden:
+            return QTimer.singleShot(0, self.proposer_demo)        # 🎬 la toute première fois
+        # 🎮 le mode jeu : un jeu Steam tourne ?
+        if bureau and self.cfg.get("mode_jeu", True) and mono - self.__dict__.get("_jeu_vu", -99) > 25:
+            self._jeu_vu = mono
+            j = bureau.jeu_steam()
+            avant = self.__dict__.get("_jeu_pc")
+            if j and not avant:
+                self._jeu_pc = (j[0], j[1], mono)
+            elif not j and avant:
+                self._jeu_pc = None
+                if mono - avant[2] > 5 * 60:
+                    QTimer.singleShot(4000, lambda n=avant[1]: self.say(random.choice([
+                        f"Alors, {n} ? Tu as gagné ?", f"Fini, {n} ? Raconte-moi, c'était bien ?",
+                        f"Te revoilà ! Ça s'est passé comment sur {n} ?"])))
+        if self.__dict__.get("_jeu_pc") or self.fs_hidden or self.sleeping or self.bubble_text or self.concentree():
+            return
+        # 📌 les choses à suivre (« ton entretien d'hier, ça s'est passé comment ? »)
+        if souvenirs and present and mono - self.__dict__.get("_suivi_dit", -9999) > 3600:
+            q = souvenirs.a_demander(self.memory)
+            if q:
+                self._suivi_dit = mono
+                self._save_memory()
+                return self.say(q)
+        p = saisons.periode() if saisons else ""
+        fete = self.cfg.get("fetes", True)
+        # ✨ la guirlande (décembre → Épiphanie) et 🎃 la citrouille (Halloween)
+        if saisons:
+            veut = fete and self.cfg.get("guirlande", True) and self.cfg.get("effets_ecran", True) and p in ("avent", "noel")
+            if veut and self.__dict__.get("_guirlande_jour") != aujourd:   # ✨ une fois par jour, quelques minutes
+                self._guirlande_jour = aujourd
+                self.montrer_guirlande()
+            g = self.__dict__.get("_guirlande")
+            if g is not None and g.isVisible() and (not veut or self.fs_hidden):
+                g.hide()
+            self.montrer_citrouille(bool(fete and p == "halloween" and self.cfg.get("citrouille", True)))
+        dits = self.cfg.setdefault("fetes_dit", {})
+        if saisons and present and fete and dits.get(p) != aujourd:
+            if p == "avent" and saisons.case_du_jour_a_ouvrir(self.cfg):
+                dits[p] = aujourd
+                return self.ask_yes(f"🎄 La case {now.day} du calendrier de l'Avent t'attend ! Je te l'ouvre ? "
+                                    "(oui / non)", self.open_avent)
+            if p == "paques":
+                dits[p] = aujourd
+                return self.ask_yes("🐣 C'est Pâques ! On fait une chasse aux œufs sur ton écran ? (oui / non)",
+                                    self.chasse_oeufs)
+        # 📬 les mails du matin
+        if mails and present and self.cfg.get("mails_matin", True) and 6 <= now.hour < 12 \
+                and self.cfg.get("mails_matin_jour") != aujourd:
+            s = mails.load()
+            if s.get("actif") and s.get("adresse") and s.get("mdp"):
+                self.cfg["mails_matin_jour"] = aujourd
+                self._bg(lambda: mails.unread(s, limit=8, body=True), self._mails_du_matin)
+
+    def _mails_du_matin(self, res):
+        if isinstance(res, Exception) or not res:
+            return
+        n = len(res)
+        tete = "; ".join(f"de {m['de'] or m['adresse']} : « {m['sujet'][:60]} »" for m in res[:3])
+        self.say(f"📬 Bonjour ! Tu as {n} mail{'s' if n > 1 else ''} non lu{'s' if n > 1 else ''}. {tete}"
+                 + (" … et d'autres." if n > 3 else ".") + " Je t'ouvre la liste pour que tu choisisses ce que je lis.")
+        self.mails_matin_win = MailsMatin(self, res)
+        self.mails_matin_win.show()
+
+    def sauver_cfg(self):
+        save_config(self.cfg)
+
+    def son(self, nom, volume=0.7):
+        if sons:
+            sons.jouer(self, nom, volume)
+
     def game_event(self, what):
+        self.son({"gagne": "defaite", "perdu": "victoire"}.get(what, "nul"))
         if what == "gagne":
             self.happy_until = time.monotonic() + 2
             self._spawn("etoile", 3)
@@ -20763,6 +21948,27 @@ class Companion(QWidget):
             else:
                 self.say("Choisis un livre : EPUB, PDF, texte… Je te le lis !")
                 QTimer.singleShot(300, w.open_book)
+
+    def traduire_livre(self, path=None):
+        """« traduis un livre » : le mode lecture, avec le bouton 🌍 Traduire."""
+        if not lecture:
+            return self.say("Il me manque le fichier lecture.py pour les livres.")
+        w = getattr(self, "reader_win", None)
+        if w is None:
+            w = self.reader_win = lecture.make_window(self)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        if path:
+            w.open_book(path)
+            self.say("J'ouvre ton livre. Clique sur « 🌍 Traduire » en haut et choisis la langue !")
+            return
+        if w.book:
+            self.say("Choisis la langue dans laquelle je te le traduis.")
+            QTimer.singleShot(250, w._trad_menu)
+        else:
+            self.say("Choisis un livre (EPUB, PDF, texte…), puis clique sur « 🌍 Traduire » en haut.")
+            QTimer.singleShot(300, w.open_book)
 
     def resume_reading(self):
         last = lecture.load_state().get("dernier", "") if lecture else ""
@@ -21876,6 +23082,10 @@ class Companion(QWidget):
         self._night_tick()
         self._week_digest_tick()
         try:
+            self._ensemble_tick()
+        except Exception:
+            log_error("ensemble")
+        try:
             self._follow_tick()
         except Exception:
             log_error("suivis")
@@ -22608,15 +23818,7 @@ class Companion(QWidget):
             if self.timers:
                 mt.addAction("Arrêter les minuteurs", lambda: (self.timers.clear(), self.say("Minuteurs arrêtés.")))
             vi = m.addMenu("☀️ Au quotidien")
-            if autour:
-                av = vi.addMenu("📍 Autour de moi")
-                for ico, k, lab in (("🍽️", "restaurant", "Restos"), ("☕", "cafe", "Cafés"),
-                                    ("🥐", "boulangerie", "Boulangeries"), ("🛒", "supermarche", "Courses"),
-                                    ("💊", "pharmacie", "Pharmacies"), ("🍺", "bar", "Bars"),
-                                    ("🎬", "cinema", "Cinémas"), ("🌳", "parc", "Parcs")):
-                    av.addAction(f"{ico} {lab}", lambda kk=k: self.nearby({"kind": kk, "cuisine": None, "near": ""}))
-                av.addSeparator()
-                av.addAction("📌 Ma position…", lambda: self.ask_position())
+            # (« 📍 Autour de moi » : dans le rond Pratique à côté d'elle, plus dans le clic droit)
             if quotidien:
                 vi.addAction("💡 Apprends-moi quelque chose", self.teach_fact)
                 vi.addAction("😄 Une blague", self.tell_joke)
@@ -23017,10 +24219,7 @@ class Companion(QWidget):
         m.addAction("📥  Donne-moi un fichier…", self.open_drop_window)
         if ajout_ia:
             m.addAction("🧩  Ajouter une IA (glisser un fichier)…", lambda: self.open_add_ai())
-        if autour:
-            m.addAction("📍  Restos et lieux autour de moi…", lambda: self.nearby({"kind": "restaurant",
-                                                                                   "cuisine": None, "near": ""}))
-        m.addAction("🎮  Jouer avec elle…", lambda: QTimer.singleShot(0, self.play_menu))
+        self.remplir_menu_jeux(m.addMenu("🎮  Jouer avec elle"))
         m.addAction("🌿  Coin détente (pêche, jardin)…", lambda: self.open_detente())
         if dessin:
             m.addAction("✏️  Carnet de dessin…", self.open_dessin)
@@ -24081,6 +25280,53 @@ SOUTIEN = (
     ("▶️", "YouTube", "https://www.youtube.com/@korhyu"),
     ("🌐", "Site web", "https://korhyu.com/"),
 )
+
+
+class MailsMatin(QWidget):
+    """📬 Les mails non lus du matin : qui, quoi ; tu choisis ceux qu'elle lit à voix haute."""
+
+    def __init__(self, comp, lst):
+        super().__init__(None, Qt.WindowType.Window)
+        self.comp = comp
+        self.setWindowTitle("📬 Tes mails du matin")
+        self.setStyleSheet("QWidget { background: #f6f8fc; color: #1d2433; } QPushButton { background: white; "
+                           "border: 1px solid #d6deef; border-radius: 8px; padding: 5px 10px; } "
+                           "QPushButton:hover { background: #eaf0fb; } QFrame#mail { background: white; "
+                           "border: 1px solid #e1e7f3; border-radius: 10px; }")
+        self.resize(560, 120 + 70 * min(6, len(lst)))
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("<b>Tes mails non lus</b> — je n'en lis aucun sans toi."))
+        from PyQt6.QtWidgets import QFrame
+        for m in lst:
+            fr = QFrame()
+            fr.setObjectName("mail")
+            h = QHBoxLayout(fr)
+            lab = QLabel(f"<b>{(m.get('de') or m.get('adresse') or '?')[:40]}</b>  <span style='color:#7a8499'>"
+                         f"{m.get('date', '')}</span><br>{m.get('sujet', '')[:90]}")
+            lab.setWordWrap(True)
+            h.addWidget(lab, 1)
+            b = QPushButton("🔊 Lire")
+            b.clicked.connect(lambda _=False, m=m: self._lire(m))
+            h.addWidget(b)
+            b = QPushButton("✓ Lu")
+            b.setToolTip("Le marquer comme lu dans ta boîte")
+            b.clicked.connect(lambda _=False, m=m, fr=fr: self._lu(m, fr))
+            h.addWidget(b)
+            v.addWidget(fr)
+        b = QPushButton("Fermer")
+        b.clicked.connect(self.close)
+        v.addWidget(b, 0, Qt.AlignmentFlag.AlignRight)
+
+    def _lire(self, m):
+        txt = re.sub(r"\s+", " ", m.get("texte") or "").strip()
+        de = m.get("de") or m.get("adresse") or ""
+        self.comp.say(f"Mail de {de}. Objet : {m.get('sujet', '')}. " + (txt[:900] + ("…" if len(txt) > 900 else "")
+                                                                          if txt else "Il est vide."))
+
+    def _lu(self, m, fr):
+        s = mails.load()
+        self.comp._bg(lambda: mails.mark_read(s, m["uid"]), lambda _r: None)
+        fr.setEnabled(False)
 
 
 def open_link(url):

@@ -376,6 +376,8 @@ def make_window(comp):
                 if not im.isNull():
                     self.tiles[k] = im
                     return im
+            if getattr(self, "hors_ligne", False):      # (démo : rien ne part sur internet)
+                return None
             if k not in self.pending and len(self.pending) < 64:
                 self.pending.add(k)
 
@@ -412,6 +414,19 @@ def make_window(comp):
             p.fillRect(self.rect(), QColor("#e8e4dc"))
             cx, cy = deg2tile(self.clat, self.clon, self.z)
             w, h = self.width(), self.height()
+            if getattr(self, "hors_ligne", False):      # 🗺️ un plan de quartier dessiné (exemple, hors ligne)
+                p.fillRect(self.rect(), QColor("#f1ede4"))
+                p.setBrush(QColor("#cfe6c4"))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(QRectF(w * 0.62, h * 0.12, w * 0.26, h * 0.22), 18, 18)
+                p.setBrush(QColor("#bcd9ef"))
+                p.drawRoundedRect(QRectF(-20, h * 0.78, w + 40, h * 0.09), 10, 10)
+                for i, (x, ep) in enumerate(((0.18, 14), (0.45, 22), (0.75, 12))):
+                    p.setPen(QPen(QColor("white"), ep))
+                    p.drawLine(QPointF(w * x, 0), QPointF(w * x + 30 * (i - 1), h))
+                for y, ep in ((0.28, 12), (0.55, 20)):
+                    p.setPen(QPen(QColor("white"), ep))
+                    p.drawLine(QPointF(0, h * y), QPointF(w, h * y + 18))
             x0, y0 = int(math.floor(cx - w / 512)) - 1, int(math.floor(cy - h / 512)) - 1
             for tx in range(x0, x0 + int(w / 256) + 3):
                 for ty in range(y0, y0 + int(h / 256) + 3):

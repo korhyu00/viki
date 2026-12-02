@@ -73,6 +73,17 @@ EXTRA = [
     ("port", "pc", "🔌", "Qui utilise un port ?", "qui utilise le port 8080", "remplir", True, None),
     ("log", "pc", "📜", "Surveiller un fichier de log", "surveille le fichier ", "remplir", True, None),
     ("terminal", "pc", "🐚", "Alt+E dans le terminal", "Alt+E dans le terminal", "action", True, "terminal"),
+    ("trad_livre", "media", "🌍", "Traduire un livre", "traduis un livre", "dire", False, None),
+    ("trad_manga", "media", "📚", "Traduire un manga", "traduis un manga", "dire", False, None),
+    ("mdp", "pc", "🔑", "Mots de passe", "génère un mot de passe", "dire", False, None),
+    ("deuxfa", "pc", "🔁", "Double authentification", "double authentification", "dire", False, None),
+    ("santepc", "pc", "🩺", "Comment va mon PC ?", "comment va mon pc ?", "dire", False, None),
+    ("routine", "pc", "🧰", "Prépare mon PC", "prépare mon pc pour coder", "dire", False, None),
+    ("menage", "pc", "🧹", "Faire le ménage", "ménage intelligent", "dire", False, None),
+    ("sauvegarde", "pc", "💾", "Sauvegarder mes documents", "sauvegarde mes documents", "dire", False, None),
+    ("resume_page", "jour", "📝", "Résumer une page web", "résume cette page", "dire", False, None),
+    ("veille", "jour", "📰", "Suivre un sujet chaque jour", "surveille l'actu sur ", "remplir", False, None),
+    ("prix", "jour", "💸", "Surveiller un prix", "surveille le prix", "dire", False, None),
 ]
 
 
@@ -91,6 +102,17 @@ SYNONYMES = {
     "fichier": "retrouver perdu document", "web": "internet google recherche", "sport": "bouger exercice",
     "mouvements": "danse danser bouger", "apparence": "cheveux tenue habits look", "tuto": "aide comment",
     "chut": "silence taire calme muet", "dessin": "dessiner crayon peindre", "studio": "composer creer chanson",
+    "trad_livre": "traduire traduction livre roman ebook epub lire langue anglais book translate",
+    "trad_manga": "traduire traduction manga bd scan webtoon manhwa comics bulles translate",
+    "mdp": "mot passe mdp password securite coffre keepass bitwarden fuite pirate compte generer",
+    "deuxfa": "2fa securite compte pirate code connexion",
+    "santepc": "pc ordi sante etat bilan lent rame probleme health",
+    "routine": "preparer coder jouer travailler detendre routine session",
+    "menage": "nettoyer nettoyage place disque plein ranger doublons gros fichiers",
+    "sauvegarde": "sauvegarder backup copie cle usb disque externe perdre",
+    "resume_page": "resumer article page site lire long internet",
+    "veille": "actu suivre sujet nouvelles news quotidien",
+    "prix": "prix baisse promo acheter produit soldes",
 }
 
 

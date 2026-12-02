@@ -39,6 +39,41 @@ FOURNISSEURS = {
     "autre": ("Autre (IMAP)", "", 993, "Serveur IMAP de ton fournisseur (souvent imap.<domaine>).", "", ""),
 }
 
+DOMAINES = {
+    "gmail": ("gmail.com", "googlemail.com"), "yahoo": ("yahoo.", "ymail.com", "rocketmail.com"),
+    "icloud": ("icloud.com", "me.com", "mac.com"), "fastmail": ("fastmail.",), "gmx": ("gmx.",),
+    "orange": ("orange.fr", "wanadoo.fr"), "free": ("free.fr",), "laposte": ("laposte.net",),
+    "sfr": ("sfr.fr", "neuf.fr"), "proton": ("proton.me", "protonmail.com", "pm.me"),
+}
+NON_PRIS = ("outlook.", "hotmail.", "live.", "msn.com")
+
+
+def deviner(adresse):
+    """L'adresse -> (clé du fournisseur, serveur proposé) ; ("microsoft", "") si non pris en charge."""
+    dom = adresse.strip().lower().rpartition("@")[2]
+    if not dom:
+        return "", ""
+    if dom.startswith(NON_PRIS) or dom in NON_PRIS:
+        return "microsoft", ""
+    for k, motifs in DOMAINES.items():
+        if any(dom == m or dom.startswith(m) or dom.endswith("." + m) for m in motifs):
+            return k, ""
+    return "autre", "imap." + dom
+
+
+def nb_non_lus(s):
+    im = connect(s)
+    try:
+        im.select("INBOX", readonly=True)
+        typ, data = im.uid("search", None, "UNSEEN")
+        return len(data[0].split()) if typ == "OK" and data and data[0] else 0
+    finally:
+        try:
+            im.logout()
+        except Exception:
+            pass
+
+
 SETTINGS_FILE = None          # fixé par compagnon.py : ~/.config/viki/mail.json
 
 

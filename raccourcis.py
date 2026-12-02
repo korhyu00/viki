@@ -88,6 +88,12 @@ def actions(c):
         if has("play_music") and C.vie else None, "concentration focus travail lofi")
     add("manga", "📚", "Traduire un manga", "media", (lambda: c.open_manga()) if has("open_manga") and C.manga else None,
         "manga traduire scan bd")
+    add("trad_livre", "🌍", "Traduire un livre", "media", getattr(c, "traduire_livre", None),
+        "livre traduire roman ebook epub book translate")
+    add("mdp", "🔑", "Mots de passe", "pc", getattr(c, "open_passwords", None),
+        "mot passe password securite coffre generer fuite")
+    add("santepc", "🩺", "Comment va mon PC ?", "pc", getattr(c, "comment_va_pc", None),
+        "sante etat bilan pc ordi lent")
     # créer
     add("detente", "🌿", "Coin détente", "jour", getattr(c, "open_detente", None),
         "detente peche pecher jardin potager chill jeu calme dessin du jour")
@@ -117,8 +123,7 @@ def actions(c):
         "curseur souris pointeur roue mode curseur couleur copier texte")
     add("livre", "✨", "Ce que je sais faire", "elle", getattr(c, "ouvrir_livre", None),
         "aide aider quoi dire que sais tu faire idees phrases exemples livre perdu")
-    add("simple", "🧸", "Mode simple (enfants) : " + ("activé" if c.cfg.get("mode_simple") else "désactivé"), "elle",
-        getattr(c, "basculer_mode_simple", None), "mode simple enfant enfants facile")
+    # (le mode simple pour les enfants reste disponible à la voix : « mode simple »)
     add("carnet", "📒", "Mon carnet de commandes", "pc", getattr(c, "ouvrir_carnet", None),
         "carnet commandes gardees favoris terminal copier")
     add("commit", "✍️", "Écris mon message de commit", "pc", (lambda: c.ecrire_commit()) if has("ecrire_commit") else None,
@@ -133,6 +138,14 @@ def actions(c):
         "guide montre ecran entoure souligne ou cliquer aide fenetre explique")
     add("fichier", "📥", "Donne-moi un fichier", "pc", getattr(c, "open_drop_window", None), "fichier glisser deposer")
     add("ranger", "🗂️", "Ranger mes téléchargements", "pc", getattr(c, "tidy_downloads", None), "ranger trier dossier")
+    add("rangerbureau", "🧹", "Ranger mon bureau", "pc", getattr(c, "open_rangement", None), "ranger trier bureau desktop")
+    add("demo", "🎬", "Mode démo (3 minutes)", "elle", getattr(c, "start_demo", None),
+        "demo demonstration montrer presenter video tout ce que tu sais faire visite")
+    add("karaoke", "🎤", "Karaoké avec elle", "elle", getattr(c, "open_karaoke", None),
+        "karaoke chanter chanson melodie paroles musique")
+    add("album", "📸", "Notre album", "elle", getattr(c, "open_album", None), "album souvenirs moments photos")
+    add("memoire", "🧠", "Ce que je sais de toi", "elle", getattr(c, "open_memoire", None),
+        "memoire souvenirs sait de moi oublier effacer")
     add("vieprivee", "🛡️", "Vie privée et sécurité", "pc", (lambda: c.open_privacy(0)) if hasattr(c, "open_privacy") else None,
         "vie privee securite tor vpn dns proxy navigateur ports pare-feu sauvegarde chiffree anonymat")
     add("ports", "🔌", "Ports ouverts", "pc", (lambda: c.open_privacy(1)) if hasattr(c, "open_privacy") else None,
@@ -215,6 +228,9 @@ def tr(c, s):
 
 
 # ------------------------------------------------------------------ A. menu court avec recherche
+HORS_CLIC_DROIT = {"autour"}          # déjà dans les ronds à côté d'elle
+
+
 def short_menu(c, tray=False):
     acts = actions(c)
     m = QMenu()
@@ -249,6 +265,29 @@ def short_menu(c, tray=False):
         fl.setBold(True)
         la.setFont(fl)
         fixed.append(la)
+    if getattr(C_mod(c), "mails", None) and hasattr(c, "mail_check"):   # 📧 tes mails, en un clic
+        n = c.__dict__.get("_mails_n") or 0
+        connecte = bool(C_mod(c).mails.load().get("mdp"))
+        lab = ("📧  " + tr(c, "Mes mails") + (f"  ({n})" if n else "")) if connecte else \
+            ("📧  " + tr(c, "Connecter ma boîte mail"))
+        ma = m.addAction(lab, lambda: c.mail_check(read=False))
+        if n:
+            fm = ma.font()
+            fm.setBold(True)
+            ma.setFont(fm)
+        fixed.append(ma)
+    if hasattr(c, "remplir_menu_jeux"):                # 🎮 jouer avec elle : les jeux tout de suite, à côté
+        jm = m.addMenu("🎮  " + tr(c, "Jouer avec elle"))
+        c.remplir_menu_jeux(jm)
+        fixed.append(jm.menuAction())
+    if hasattr(c, "traduire_livre"):                   # 🌍 traduire : livres, mangas, sélection, au même endroit
+        st = m.addMenu("🌍  " + tr(c, "Traduire"))
+        st.addAction("📖  " + tr(c, "Un livre…"), c.traduire_livre)
+        if getattr(C_mod(c), "manga", None):
+            st.addAction("📚  " + tr(c, "Un manga / une BD…"), c.open_manga)
+        if hasattr(c, "translate_selection"):
+            st.addAction("✂️  " + tr(c, "Le texte sélectionné"), lambda: c.translate_selection(""))
+        fixed.append(st.menuAction())
     a = m.addAction("🏠  " + tr(c, "Accueil (mes raccourcis)"), lambda: open_home(c))
     fixed.append(a)
     if hasattr(c, "remplir_menu_curseur") and getattr(C_mod(c), "curseur_viki", None):
@@ -263,11 +302,9 @@ def short_menu(c, tray=False):
         fixed.append(m.addAction("💡  " + tr(c, "Trucs et astuces"), c.open_tips))
     if hasattr(c, "open_look"):
         fixed.append(m.addAction("👗  " + tr(c, "Mon apparence"), c.open_look))
-    if hasattr(c, "nearby"):
-        fixed.append(m.addAction("📍  " + tr(c, "Restos et lieux autour de moi"),
-                                 lambda: c.nearby({"kind": "restaurant", "cuisine": None, "near": ""})))
+    # (« Restos et lieux autour de moi » : dans les ronds à côté d'elle, plus dans le clic droit)
     for key, ico, nom in CATS:
-        items = [x for x in acts if x["cat"] == key]
+        items = [x for x in acts if x["cat"] == key and x.get("id") not in HORS_CLIC_DROIT]
         if not items or (key == "pc" and c.cfg.get("mode_simple")):
             continue
         sm = m.addMenu(f"{ico}  {tr(c, nom)}")

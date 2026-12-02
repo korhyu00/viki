@@ -142,6 +142,8 @@ class Overlay(QWidget):
         scr = QApplication.primaryScreen()
         self.setGeometry(scr.geometry() if scr else QRectF(0, 0, 1280, 800).toRect())
         self.until = time.monotonic() + duration if duration else 0
+        self.fini = False
+        self._alpha = 1.0
         self.parts = [self._new(True) for _ in range(count)]
         self.t0 = time.monotonic()
         self.timer = QTimer(self)
@@ -183,7 +185,12 @@ class Overlay(QWidget):
         return p
 
     def _tick(self):
-        if self.until and time.monotonic() > self.until and self.kind == "confettis":
+        fin = bool(self.until) and time.monotonic() > self.until
+        if fin and self.kind != "confettis":           # neige, feuilles… : un fondu de 3 s, puis plus rien
+            self._alpha = max(0.0, 1.0 - (time.monotonic() - self.until) / 3.0)
+        if fin and (self._alpha <= 0 or self.kind == "confettis" and all(p.y > self.height() + 30 or p.vy == 0
+                                                                          for p in self.parts)):
+            self.fini = True                       # tout est tombé : on s'arrête (jamais sans fin)
             self.timer.stop()
             self.close()
             self.deleteLater()
@@ -200,7 +207,7 @@ class Overlay(QWidget):
                 p.vx, p.vy = max(-0.5, min(0.5, p.vx)), max(-0.5, min(0.5, p.vy))
             out = p.y > h + 30 or p.x < -40 or p.x > w + 40 or (self.kind == "ete" and p.y < h * 0.3)
             if out:
-                if self.kind == "confettis" and self.until:
+                if self.until and (self.kind == "confettis" or fin):
                     p.y = h + 100
                     p.vy = 0
                     continue
@@ -209,6 +216,7 @@ class Overlay(QWidget):
 
     def paintEvent(self, _e):
         p = QPainter(self)
+        p.setOpacity(self._alpha)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         t = time.monotonic() - self.t0

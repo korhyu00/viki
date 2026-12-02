@@ -129,6 +129,11 @@ class Wizard(QDialog):
     def _p_bonjour(self, langs):
         self.e_prenom = QLineEdit(self.cfg.get("prenom", ""))
         self.e_prenom.setPlaceholderText(_tr("Ton prénom ou ton pseudo"))
+        self.c_genre = QComboBox()
+        for lab, val in (("🙂 " + _tr("Je préfère ne pas le dire"), ""), ("👦 " + _tr("Un garçon / un homme"), "m"),
+                         ("👧 " + _tr("Une fille / une femme"), "f")):
+            self.c_genre.addItem(lab, val)
+        self.c_genre.setCurrentIndex(max(0, self.c_genre.findData(self.cfg.get("genre", ""))))
         sys_lang = langue_systeme()
         self.c_menus = QComboBox()
         for code, nom in langs:
@@ -148,6 +153,8 @@ class Wizard(QDialog):
         g.addWidget(self.c_menus, 0, 1)
         g.addWidget(_lbl("<b>" + _tr("Langue dans laquelle je te parle") + "</b>"), 1, 0)
         g.addWidget(self.c_parle, 1, 1)
+        g.addWidget(_lbl("<b>" + _tr("Tu es") + "</b>"), 2, 0)
+        g.addWidget(self.c_genre, 2, 1)
         self._page(_tr("Coucou, moi c'est {} ! 👋").format(self.name),
                    _lbl(_tr("Je vis sur ton bureau : je discute, je t'aide (fichiers, agenda, musique, code…), et "
                             "tout reste <b>sur ton PC</b>. On règle l'essentiel en trois écrans ?")),
@@ -270,6 +277,7 @@ class Wizard(QDialog):
     def result(self):
         it = self.l_chars.currentItem()
         out = {"prenom": self.e_prenom.text().strip()[:40], "langue_menus": self.c_menus.currentData(),
+               "genre": self.c_genre.currentData() or "",
                "langue": self.c_parle.currentData(), "character_dir": it.data(Qt.ItemDataRole.UserRole) if it else "",
                "menu_clic": self.cfg.get("menu_clic") or "court", "astuces": self.cb_tips.isChecked(),
                "theme": self.c_theme.currentData()}

@@ -18,7 +18,7 @@ PAGES = [
     (0xeabe, "#ff4f8b", "Coucou, moi c'est Viki !",
      "Je vis sur ton bureau et je t'aide pour plein de choses. Tout reste sur ton PC. Voici l'essentiel en quelques pages.", ""),
     (0xef4f, "#0a84ff", "Un clic sur moi",
-     "Mes raccourcis apparaissent à côté de moi : m'écrire, aujourd'hui, ta forme, le texte, le mode curseur… "
+     "Mes raccourcis apparaissent à côté de moi : m'écrire, aujourd'hui, ta forme, le texte, les jeux… "
      "Un autre clic les cache.", "ronds"),
     (0xec42, "#5e5ce6", "Clic droit : tout le reste",
      "Toutes mes fonctions, rangées par thème : parler avec moi, ton quotidien, musique et vidéos, créer, "
@@ -41,6 +41,24 @@ PAGES = [
     (0xea48, "#ff453a", "Un bug ? Dis-le-moi",
      "Je suis faite par une seule personne, sur un vieux PC. Si je bugue, dis « signale un bug » : le rapport est "
      "prêt, sans rien de personnel. Merci ! 💜", "bug"),
+]
+
+
+# 🖱️ le tuto du curseur (la première fois que son curseur arrive)
+PAGES_CURSEUR = [
+    (0xf265, "#ff4f8b", "Mon curseur",
+     "Ton pointeur a maintenant mon visage à côté. Il marche partout, exactement comme avant.", ""),
+    (0xef4f, "#0a84ff", "Ouvre ma roue",
+     "Clique avec les deux boutons de la souris en même temps (ou Meta+Alt+Espace) : ma roue apparaît autour du "
+     "pointeur.", "roue"),
+    (0xeabe, "#30d158", "Ce que fait la roue",
+     "« C'est quoi ça ? » : je t'explique ce qui est sous la souris. Et aussi : copier le texte ou la couleur ici, "
+     "traduire une zone, m'écrire, te montrer où cliquer.", "roue"),
+    (0xea51, "#ffd60a", "Le bouton du milieu",
+     "Au centre de la roue, ↩ la referme si tu as changé d'avis. La touche Échap marche aussi.", ""),
+    (0xece9, "#bf5af2", "Revenir à ton curseur",
+     "Dis « remets mon curseur », ou clic droit → 🖱️ Mode curseur. Tu peux remettre le mien quand tu veux.",
+     "curseur"),
 ]
 
 
@@ -101,11 +119,12 @@ class Tuto(QWidget):
     essayer = pyqtSignal(str)
     ferme = pyqtSignal()
 
-    def __init__(self, police=""):
+    def __init__(self, police="", pages=None):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedSize(380, 430)
+        self.pages = pages or PAGES
         self.i = 0
         v = QVBoxLayout(self)
         v.setContentsMargins(28, 22, 28, 22)
@@ -139,10 +158,10 @@ class Tuto(QWidget):
         self.b_essai.setStyleSheet("QPushButton { background: rgba(255,255,255,26); color: #f5f5f7; border: 1px solid "
                                    "rgba(255,255,255,50); border-radius: 15px; padding: 6px 16px; font-size: 10.5pt; } "
                                    "QPushButton:hover { background: rgba(255,255,255,48); }")
-        self.b_essai.clicked.connect(lambda: self.essayer.emit(PAGES[self.i][4]))
+        self.b_essai.clicked.connect(lambda: self.essayer.emit(self.pages[self.i][4]))
         v.addWidget(self.b_essai, 0, Qt.AlignmentFlag.AlignHCenter)
         v.addSpacing(4)
-        self.points = Points(len(PAGES))
+        self.points = Points(len(self.pages))
         v.addWidget(self.points, 0, Qt.AlignmentFlag.AlignHCenter)
         bas = QHBoxLayout()
         self.b_prec = QPushButton(tr("Retour"))
@@ -156,7 +175,7 @@ class Tuto(QWidget):
                             ("QPushButton { background: transparent; color: rgba(235,235,245,0.7); border: none; "
                              "font-size: 11pt; padding: 0 10px; } QPushButton:hover { color: white; }"))
         self.b_prec.clicked.connect(lambda: self.aller(self.i - 1))
-        self.b_suiv.clicked.connect(lambda: self.close() if self.i == len(PAGES) - 1 else self.aller(self.i + 1))
+        self.b_suiv.clicked.connect(lambda: self.close() if self.i == len(self.pages) - 1 else self.aller(self.i + 1))
         bas.addWidget(self.b_prec)
         bas.addStretch(1)
         bas.addWidget(self.b_suiv)
@@ -168,8 +187,8 @@ class Tuto(QWidget):
         self.aller(0)
 
     def aller(self, i):
-        self.i = max(0, min(len(PAGES) - 1, i))
-        code, coul, titre, texte, act = PAGES[self.i]
+        self.i = max(0, min(len(self.pages) - 1, i))
+        code, coul, titre, texte, act = self.pages[self.i]
         self.ico.regler(code, coul)
         self.titre.setText(tr(titre))
         self.texte.setText(tr(texte).replace("Meta+Alt+", "Win+Alt+") if WIN else tr(texte))
@@ -178,7 +197,7 @@ class Tuto(QWidget):
         self.points.i = self.i
         self.points.update()
         self.b_prec.setVisible(self.i > 0)
-        self.b_suiv.setText(tr("C'est parti !") if self.i == len(PAGES) - 1 else tr("Suivant"))
+        self.b_suiv.setText(tr("C'est parti !") if self.i == len(self.pages) - 1 else tr("Suivant"))
         an = QPropertyAnimation(self._fondu, b"opacity", self)
         an.setDuration(220)
         an.setStartValue(0.0)

@@ -2,6 +2,7 @@
 Pendant qu'elle lit, l'article en cours s'allume. Clic sur un article : elle le lit ; ↗ : l'ouvrir.
 Internet seulement quand tu demandes l'actu (comme avant)."""
 import datetime
+import random
 import email.utils
 import re
 import sys
@@ -12,6 +13,10 @@ from PyQt6.QtGui import QPixmap, QPainter, QPainterPath, QColor, QFont, QDesktop
 from PyQt6.QtWidgets import (QWidget, QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QScrollArea,
                              QApplication, QButtonGroup, QLayout, QSizeGrip, QSizePolicy, QDialog)
 
+try:
+    import parole
+except Exception:
+    parole = None
 try:
     import i18n
     tr = i18n.tr
@@ -702,18 +707,26 @@ class NewsWindow(Deplacable, QWidget):
             self.scroll.ensureWidgetVisible(self.lignes[self.idx], 0, 30)
         self.b_pause.setText(("⏸ " + tr("Pause")) if self.playing else ("▶ " + tr("Lire")))
 
-    def lire_depuis(self, i):
+    def lire_depuis(self, i, suite=False):
         if not (0 <= i < len(self.items)):
             return
+        if not suite:
+            self.debut = i                                            # (le 1er titre lu de cette série)
         self.idx, self.playing, self.fin_at = i, True, 0.0
+        self.fin_parole, self.pause = 0.0, random.uniform(0.9, 1.5)    # (on respire entre deux titres)
         a = self.items[i]
         src = a.get("source", "")
-        txt = (self.intro or "") + (f"{src} : " if src else "") + a.get("titre", "").rstrip(".") + "."
+        if parole and self.lang in parole.ENCHAINEMENTS:               # enchaîné comme une vraie revue de presse
+            txt = (self.intro or "") + parole.annonce(i - self.debut, self._nb_lus() - self.debut,
+                                                      a.get("titre", ""), src, self.lang)
+        else:
+            titre = parole.titre_naturel(a.get("titre", ""), src) if parole else a.get("titre", "").rstrip(".") + "."
+            txt = (self.intro or "") + (f"{src} : " if src else "") + titre
+            if self.lang in ("zh", "ja"):
+                txt = txt.replace(" : ", "：", 1)
+            elif self.lang != "fr":
+                txt = txt.replace(" : ", ": ", 1)
         self.intro = ""
-        if self.lang in ("zh", "ja"):
-            txt = txt.replace(" : ", "：", 1)
-        elif self.lang != "fr":
-            txt = txt.replace(" : ", ": ", 1)
         self._dire(txt)
         self.sid = self.comp.speech_id
         self.said_at = time.monotonic()
@@ -773,13 +786,25 @@ class NewsWindow(Deplacable, QWidget):
                 self._surligner()
                 return
             if now - self.said_at < 1.2 or self.comp.is_speaking(now):
+                self.fin_parole = 0.0
+                return
+            if not getattr(self, "fin_parole", 0.0):               # elle vient de finir sa phrase : une petite pause
+                self.fin_parole = now
+                return
+            if now - self.fin_parole < getattr(self, "pause", 1.0):
                 return
             if self.idx + 1 < self._nb_lus():
-                return self.lire_depuis(self.idx + 1)
+                return self.lire_depuis(self.idx + 1, suite=True)
             self.playing = False
-            self._fin_voix()
             self.fin_at = now
             self._surligner()
+            if parole and self.idx - getattr(self, "debut", 0) >= 1:     # plusieurs titres lus : une vraie fin
+                fin = parole.fin_lecture(self.lang)
+                if fin:
+                    self._dire(fin)
+                    QTimer.singleShot(8000, lambda: None if self.playing else self._fin_voix())
+                    return
+            self._fin_voix()
             return
         # fin de lecture : elle se range toute seule au bout de 40 s, sauf si la souris est dessus
         if self.fin_at and now - self.fin_at > 40:

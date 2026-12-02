@@ -76,84 +76,1327 @@ def tirer_poisson():
     return p, taille
 
 
+# ------------------------------------------------------------------ le ciel et l'eau, selon l'heure
+PALETTES = {
+    "jour": {"ciel": ("#79c2f2", "#ffe9f1"), "eau": ("#5ba6e8", "#1f538e"), "astre": "#ffd166",
+             "mont": ("#a9c1e6", "#86a2d0"), "colline": "#71c08e", "arbres": "#3e8e5e", "berge": "#79bd66",
+             "terre": "#8a6a45", "nuage": (255, 255, 255, 225)},
+    "soir": {"ciel": ("#4b4aa0", "#ffb48a"), "eau": ("#6a5fae", "#25286b"), "astre": "#ff8a5c",
+             "mont": ("#8f6eaa", "#6d5497"), "colline": "#5b8b6a", "arbres": "#2f5f4f", "berge": "#5f9a5a",
+             "terre": "#6a4f35", "nuage": (255, 210, 200, 200)},
+    "nuit": {"ciel": ("#0d1440", "#3a2f6e"), "eau": ("#1d396c", "#0a1534"), "astre": "#fff6c8",
+             "mont": ("#2b3163", "#202653"), "colline": "#24443a", "arbres": "#15302a", "berge": "#2d5838",
+             "terre": "#4a3a28", "nuage": (190, 190, 230, 60)},
+}
+
+
+def moment():
+    h = datetime.datetime.now().hour
+    return "nuit" if est_nuit() else "soir" if h >= 17 else "jour"
+
+
+def dessiner_ciel(p, w, h, bas, t, pal, nuit):
+    """Ciel, astre (et son halo), étoiles ou nuages, oiseaux : le fond commun à la pêche et au jardin."""
+    g = QLinearGradient(0, 0, 0, bas)
+    g.setColorAt(0, QColor(pal["ciel"][0]))
+    g.setColorAt(1, QColor(pal["ciel"][1]))
+    p.fillRect(QRectF(0, 0, w, bas + 1), g)
+    p.setPen(Qt.PenStyle.NoPen)
+    if nuit:
+        rnd = random.Random(3)
+        for _ in range(45):
+            x, y, r = rnd.random() * w, rnd.random() * bas * 0.9, rnd.uniform(0.7, 1.8)
+            a = int(120 + 120 * abs(math.sin(t * rnd.uniform(0.6, 2.0) + x)))
+            p.setBrush(QColor(255, 255, 255, a))
+            p.drawEllipse(QPointF(x, y), r, r)
+    ax, ay = w * 0.8, bas * (0.32 if not nuit else 0.28)
+    from PyQt6.QtGui import QRadialGradient
+    halo = QRadialGradient(ax, ay, 70)
+    c = QColor(pal["astre"])
+    c.setAlpha(110)
+    halo.setColorAt(0, c)
+    c.setAlpha(0)
+    halo.setColorAt(1, c)
+    p.setBrush(halo)
+    p.drawEllipse(QPointF(ax, ay), 70, 70)
+    p.setBrush(QColor(pal["astre"]))
+    p.drawEllipse(QPointF(ax, ay), 20, 20)
+    if nuit:                                            # un croissant de lune
+        p.setBrush(QColor(pal["ciel"][0]).lighter(115))
+        p.drawEllipse(QPointF(ax + 8, ay - 5), 17, 17)
+    p.setBrush(QColor(*pal["nuage"]))
+    for k, (cx, cy, s) in enumerate(((0.15, 0.22, 1.0), (0.48, 0.12, 0.8), (0.7, 0.5, 0.6))):
+        x = (cx * w + t * (5 + 3 * k)) % (w + 160) - 80
+        y = cy * bas
+        for dx, rr in ((0, 15), (17, 20), (37, 14), (-15, 11)):
+            p.drawEllipse(QPointF(x + dx * s, y), rr * s, rr * 0.68 * s)
+    if not nuit:                                        # deux oiseaux au loin
+        p.setPen(QPen(QColor(60, 50, 80, 150), 1.6))
+        for k in range(2):
+            x = (t * 22 + k * 40) % (w + 100) - 50
+            y = bas * 0.3 + k * 12 + math.sin(t * 2 + k) * 4
+            aile = 4 + 2 * math.sin(t * 9 + k)
+            p.drawLine(QPointF(x - 7, y - aile), QPointF(x, y))
+            p.drawLine(QPointF(x, y), QPointF(x + 7, y - aile))
+        p.setPen(Qt.PenStyle.NoPen)
+
+
+def dessiner_lointain(p, w, bas, pal):
+    """Montagnes et rangée d'arbres posées sur la ligne d'horizon."""
+    for k, (hm, coul) in enumerate(((0.55, pal["mont"][0]), (0.38, pal["mont"][1]))):
+        path = QPainterPath(QPointF(0, bas))
+        rnd = random.Random(11 + k)
+        x = 0.0
+        while x < w:
+            pas = rnd.uniform(60, 130)
+            path.lineTo(QPointF(x + pas / 2, bas * (1 - hm * rnd.uniform(0.45, 1.0))))
+            x += pas
+            path.lineTo(QPointF(x, bas * (1 - hm * rnd.uniform(0.1, 0.3))))
+        path.lineTo(QPointF(w, bas))
+        path.closeSubpath()
+        p.setBrush(QColor(coul))
+        p.drawPath(path)
+    p.setBrush(QColor(pal["arbres"]))
+    rnd = random.Random(5)
+    x = -10.0
+    while x < w + 10:
+        r = rnd.uniform(7, 14)
+        p.drawEllipse(QPointF(x, bas - r * 0.5), r, r * 1.1)
+        x += r * 1.3
+
+
+def tirer_poisson_loin(loin=0.0):
+    """Comme tirer_poisson, mais plus on lance loin, plus les rares ont des chances de mordre."""
+    nuit = est_nuit()
+    pool = [p for p in POISSONS if p[4] == "tout" or (p[4] == "nuit") == nuit]
+    poids = [{1: 60, 2: 14 + 14 * loin, 3: 3 + 7 * loin}[p[3]] for p in pool]
+    p = random.choices(pool, poids)[0]
+    return p, round(random.uniform(*p[5]), 1)
+
+
 # ------------------------------------------------------------------ la scène de pêche
 class Lac(QWidget):
-    """Le lac, dessiné : ciel selon l'heure, petites vagues, le bouchon qui danse et plonge quand ça mord."""
+    """Le lac, dessiné et vivant : des ombres de poissons nagent, on vise où lancer (plus loin = plus rare), le
+    bouchon plonge quand ça mord, puis on ramène le poisson en gardant le fil tendu sans le casser.
+    Viki pêche sur la berge d'en face, avec sa propre ligne."""
+    EAU = 0.44                                   # la ligne d'horizon (fraction de la hauteur)
+    PONTON = QPointF(0.86, 0.86)                 # où arrive le poisson qu'on ramène
 
-    def __init__(self):
+    def __init__(self, det=None, avatar=None):
         super().__init__()
-        self.setMinimumHeight(230)
-        self.etat = "attente"            # attente, lance, mord, prise
+        self.det = det
+        self.setMinimumHeight(300)
+        self.setMouseTracking(True)
+        self.etat = "attente"            # attente, vol, lance, mord, combat, prise
         self.t0 = time.monotonic()
+        self.t_dernier = time.monotonic()
         self.prise = ""
-        self.horloge = QTimer(self)
-        self.horloge.setInterval(40)
-        self.horloge.timeout.connect(self.update)
+        self.avatar = avatar             # Viki, assise sur la berge avec sa canne
+        self.v_etat, self.v_t0, self.v_prise = "attente", time.monotonic(), ""
+        self.cible = QPointF(0.55, 0.66)
+        self.bouchon = QPointF(self.cible)
+        self.vise = None                 # où la souris vise (pour lancer)
+        self.tire = False                # on maintient pour remonter
+        self.tension, self.progres, self.casse_t, self.mou_t = 0.0, 0.0, 0.0, 0.0
+        self.rafale, self.prochaine = 0.0, 0.0
+        self.poisson, self.taille = None, 0.0
+        self.approche = None             # l'ombre qui vient mordre
+        self.mord_a = 0.0
+        self.carte = None                # la belle carte de la prise
+        self.saut = None                 # (émoji, depuis, début) : le poisson qui saute hors de l'eau
+        rnd = random.Random()
+        self.ombres = [{"x": rnd.uniform(0.3, 0.8), "y": rnd.uniform(0.52, 0.92), "v": rnd.choice((-1, 1)) *
+                        rnd.uniform(0.012, 0.03), "l": rnd.uniform(16, 34), "ph": rnd.random() * 6} for _ in range(5)]
+        self.ronds = []                  # (x, y, début, grand)
+        self.gouttes = []                # (x, y, vx, vy, début)
+        self.horloge = QTimer(self, interval=30, timeout=self._tic)
         self.horloge.start()
 
+    # ---- outils
+    def _pt(self, f):
+        return QPointF(f.x() * self.width(), f.y() * self.height())
+
+    def _loin(self, f=None):
+        f = f or self.cible
+        return max(0.0, min(1.0, (0.95 - f.y()) / (0.95 - (self.EAU + 0.06))))
+
+    def _dans_eau(self, f):
+        return 0.27 <= f.x() <= 0.84 and self.EAU + 0.05 <= f.y() <= 0.95
+
+    def _bout_canne(self):
+        w, h = self.width(), self.height()
+        plie = (self.tension if self.etat == "combat" else 0.0) * h * 0.06
+        return QPointF(w * 0.8 + plie * 0.6, h * 0.3 + plie)
+
+    def _eclabousser(self, f, n=10, grand=False):
+        x, y = f.x(), f.y()
+        now = time.monotonic()
+        self.ronds.append((x, y, now, grand))
+        for _ in range(n):
+            a = random.uniform(math.pi * 1.1, math.pi * 1.9)
+            v = random.uniform(0.05, 0.16)
+            self.gouttes.append((x, y, math.cos(a) * v * 0.6, math.sin(a) * v, now))
+
+    def _dire(self, quoi, *a):
+        f = getattr(self.det, quoi, None) if self.det else None
+        if f:
+            f(*a)
+
+    # ---- ce que fait le joueur
+    def lancer(self, f=None):
+        if self.etat not in ("attente", "prise"):
+            return
+        if f is None or not self._dans_eau(f):
+            f = QPointF(random.uniform(0.38, 0.74), random.uniform(0.58, 0.88))
+        self.cible = QPointF(f)
+        self.bouchon = QPointF(f)
+        self.carte = None
+        self.etat, self.t0 = "vol", time.monotonic()
+        self.approche = None
+        self._dire("_son", "touche", 0.3)
+
+    def appui(self, on):
+        """Bouton / clic / Espace : lancer, ferrer, puis remonter tant qu'on maintient."""
+        if on:
+            if self.etat in ("attente", "prise"):
+                return self.lancer(self.vise)
+            if self.etat in ("vol", "lance"):
+                return self._dire("_trop_tot")
+            if self.etat == "mord":
+                self._combat()
+        self.tire = bool(on) and self.etat == "combat"
+
+    def _combat(self):
+        self.etat, self.t0 = "combat", time.monotonic()
+        self.tension, self.progres, self.casse_t, self.mou_t = 0.35, 0.0, 0.0, 0.0
+        self.prochaine = time.monotonic() + random.uniform(0.6, 1.4)
+        self.tire = True
+        self._eclabousser(self.bouchon, 12)
+        self._dire("_ferre")
+
+    def _mordre(self):
+        self.poisson, self.taille = tirer_poisson_loin(self._loin())
+        self.etat, self.t0 = "mord", time.monotonic()
+        self._eclabousser(self.bouchon, 6)
+        self._dire("_ca_mord")
+
+    def _echappe(self, pourquoi):
+        self.etat, self.t0, self.tire = "attente", time.monotonic(), False
+        if self.approche is not None:
+            self.approche["v"] = abs(self.approche["v"]) * random.choice((-1, 1)) * 2.5
+            self.approche = None
+        self._eclabousser(self.bouchon, 8)
+        self._dire("_rate", pourquoi)
+
+    def _attrape(self):
+        self.etat, self.t0, self.tire = "prise", time.monotonic(), False
+        if self.approche in self.ombres:
+            self.ombres.remove(self.approche)
+            self.ombres.append({"x": random.choice((0.25, 0.85)), "y": random.uniform(0.55, 0.92),
+                                "v": random.choice((-1, 1)) * random.uniform(0.012, 0.03),
+                                "l": random.uniform(16, 34), "ph": random.random() * 6})
+        self.approche = None
+        self._eclabousser(self.bouchon, 18, True)
+        self.saut = (self.poisson[2], QPointF(self.bouchon), time.monotonic())
+        self._dire("_prise", self.poisson, self.taille)
+
+    # ---- le temps qui passe
+    def _tic(self):
+        if not self.isVisible():
+            return
+        now = time.monotonic()
+        dt = min(0.08, now - self.t_dernier)
+        self.t_dernier = now
+        for o in self.ombres:                            # les poissons nagent tranquillement
+            if o is self.approche:
+                continue
+            o["x"] += o["v"] * dt
+            o["y"] += math.sin(now * 0.7 + o["ph"]) * 0.004 * dt
+            if not 0.24 < o["x"] < 0.86:
+                o["v"] = -o["v"]
+                o["x"] = max(0.241, min(0.859, o["x"]))
+        if self.etat == "vol" and now - self.t0 > 0.55:
+            self.etat, self.t0 = "lance", now
+            self.attente_mord = now + random.uniform(1.5, 4.5)
+            self._eclabousser(self.cible, 10)
+            self._dire("_son", "plouf", 0.5)
+            self._dire("_jete", self._loin())
+        elif self.etat == "lance":
+            if self.approche is None and now > self.attente_mord:
+                self.approche = min(self.ombres, key=lambda o: (o["x"] - self.bouchon.x()) ** 2
+                                    + (o["y"] - self.bouchon.y()) ** 2)
+            if self.approche is not None:
+                o = self.approche
+                dx, dy = self.bouchon.x() - o["x"], self.bouchon.y() - o["y"]
+                d = math.hypot(dx, dy)
+                if d < 0.012:
+                    self._mordre()
+                else:
+                    pas = min(d, 0.07 * dt)
+                    o["x"] += dx / d * pas
+                    o["y"] += dy / d * pas
+                    o["v"] = abs(o["v"]) * (1 if dx > 0 else -1)
+        elif self.etat == "mord" and now - self.t0 > 2.8:
+            self._echappe("tard")
+        elif self.etat == "combat":
+            force = {1: 0.3, 2: 0.5, 3: 0.78}[self.poisson[3]]
+            if now > self.prochaine:                     # le poisson donne un coup de queue
+                self.rafale = now + random.uniform(0.35, 0.8)
+                self.prochaine = now + random.uniform(0.7, 1.8)
+                self._eclabousser(self.bouchon, 4)
+            tire_fort = now < self.rafale
+            if self.tire:
+                self.tension += 0.85 * dt
+                if self.tension < 1.0:
+                    self.progres += (0.26 - 0.08 * force) * dt
+            else:
+                self.tension -= 0.75 * dt
+                self.progres -= 0.025 * dt
+            if tire_fort:
+                self.tension += force * 1.15 * dt
+                self.progres -= 0.05 * force * dt
+            self.tension = max(0.0, min(1.25, self.tension))
+            self.progres = max(0.0, self.progres)
+            self.casse_t = self.casse_t + dt if self.tension >= 1.0 else max(0.0, self.casse_t - dt)
+            self.mou_t = self.mou_t + dt if self.tension < 0.06 else max(0.0, self.mou_t - dt * 2)
+            fin = self.PONTON
+            u = _lisse_d(self.progres)
+            zig = math.sin(now * (3 + 3 * tire_fort)) * 0.03 * (1 - self.progres)
+            self.bouchon = QPointF(self.cible.x() + (fin.x() - self.cible.x()) * u + zig,
+                                   self.cible.y() + (fin.y() - self.cible.y()) * u)
+            if self.approche is not None:
+                self.approche["x"], self.approche["y"] = self.bouchon.x(), self.bouchon.y() + 0.01
+            if self.progres >= 1.0:
+                self._attrape()
+            elif self.casse_t > 0.7:
+                self._echappe("casse")
+            elif self.mou_t > 3.2:
+                self._echappe("mou")
+        self.ronds = [r for r in self.ronds if now - r[2] < 1.6]
+        self.gouttes = [g for g in self.gouttes if now - g[4] < 0.7]
+        self.update()
+
+    # ---- la souris
+    def mouseMoveEvent(self, e):
+        f = QPointF(e.position().x() / max(1, self.width()), e.position().y() / max(1, self.height()))
+        self.vise = f if self._dans_eau(f) else None
+        self.setCursor(Qt.CursorShape.PointingHandCursor if self.vise and self.etat in ("attente", "prise")
+                       else Qt.CursorShape.ArrowCursor)
+
+    def leaveEvent(self, _e):
+        self.vise = None
+
+    def mousePressEvent(self, e):
+        self.mouseMoveEvent(e)
+        self.appui(True)
+
+    def mouseReleaseEvent(self, _e):
+        self.appui(False)
+
+    # ---- le dessin
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        t = time.monotonic() - self.t0
-        nuit = est_nuit()
-        g = QLinearGradient(0, 0, 0, h * 0.45)
-        g.setColorAt(0, QColor("#1b2450" if nuit else "#8ecdf5"))
-        g.setColorAt(1, QColor("#4a3b7a" if nuit else "#ffe0ef"))
-        p.fillRect(QRectF(0, 0, w, h * 0.45), g)
+        now = time.monotonic()
+        t = now
+        mo = moment()
+        pal = PALETTES[mo]
+        nuit = mo == "nuit"
+        eau_y = h * self.EAU
+        dessiner_ciel(p, w, h, eau_y, t, pal, nuit)
+        dessiner_lointain(p, w, eau_y, pal)
+        g2 = QLinearGradient(0, eau_y, 0, h)
+        g2.setColorAt(0, QColor(pal["eau"][0]))
+        g2.setColorAt(1, QColor(pal["eau"][1]))
+        p.fillRect(QRectF(0, eau_y, w, h - eau_y), g2)
+        astre = QColor(pal["astre"])                      # le reflet de l'astre qui scintille
+        for i in range(12):
+            y = eau_y + 6 + i * (h - eau_y) * 0.045
+            lg = (26 - i * 1.4) * (0.7 + 0.3 * math.sin(t * 3 + i))
+            astre.setAlpha(int(150 - i * 10))
+            p.setPen(QPen(astre, 2))
+            x = w * 0.8 + math.sin(t * 2 + i * 1.7) * 4
+            p.drawLine(QPointF(x - lg, y), QPointF(x + lg, y))
+        p.setPen(QPen(QColor(255, 255, 255, 55), 1.6))  # les vaguelettes
+        for i in range(14):
+            y = eau_y + 14 + i * (h - eau_y) / 14
+            x = (t * (10 + i) + i * 97) % (w + 80) - 40
+            ln = 14 + i * 2
+            p.drawLine(QPointF(x, y), QPointF(x + ln, y))
+        for (fx, fy, r, fleur) in ((0.31, 0.6, 15, True), (0.7, 0.55, 11, False), (0.58, 0.9, 18, True),
+                                   (0.45, 0.52, 9, False)):           # des nénuphars
+            x, y = fx * w, fy * h + math.sin(t + fx * 9) * 1.2
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 35))
+            p.drawEllipse(QPointF(x + 2, y + 2), r, r * 0.42)
+            p.setBrush(QColor("#4f9a5a" if not nuit else "#2b5a3a"))
+            path = QPainterPath(QPointF(x, y))
+            path.arcTo(QRectF(x - r, y - r * 0.42, 2 * r, r * 0.84), 20, 320)
+            path.closeSubpath()
+            p.drawPath(path)
+            if fleur:
+                for k in range(5):
+                    a = k * math.pi * 2 / 5 + 0.3
+                    p.setBrush(QColor("#ffb3d1" if not nuit else "#c98aa8"))
+                    p.drawEllipse(QPointF(x + math.cos(a) * 4, y - 3 + math.sin(a) * 2), 3.6, 2.4)
+                p.setBrush(QColor("#ffd166"))
+                p.drawEllipse(QPointF(x, y - 3), 2, 1.6)
+        for o in self.ombres:                            # les ombres des poissons, sous l'eau
+            x, y = o["x"] * w, o["y"] * h
+            ln = o["l"] * (1.25 if o is self.approche and self.poisson and self.poisson[3] == 3 else 1)
+            d = 1 if o["v"] > 0 else -1
+            prof = 0.5 + 0.5 * (o["y"] - self.EAU) / (1 - self.EAU)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(10, 25, 50, int(55 + 45 * prof)))
+            p.drawEllipse(QPointF(x, y), ln * 0.5, ln * 0.2)
+            q = math.sin(t * 8 + o["ph"]) * ln * 0.08
+            queue = QPainterPath(QPointF(x - d * ln * 0.42, y))
+            queue.lineTo(QPointF(x - d * ln * 0.75, y - ln * 0.17 + q))
+            queue.lineTo(QPointF(x - d * ln * 0.75, y + ln * 0.17 + q))
+            queue.closeSubpath()
+            p.drawPath(queue)
+        for (x, y, d0, grand) in self.ronds:             # ronds dans l'eau
+            u = (now - d0) / 1.6
+            r = (8 + u * (60 if grand else 34))
+            p.setPen(QPen(QColor(255, 255, 255, int(170 * (1 - u))), 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(x * w, y * h + 4), r, r * 0.32)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#fff6c8" if nuit else "#ffd166"))
-        p.drawEllipse(QPointF(w * 0.82, h * 0.16), 18, 18)
-        if nuit:
-            p.setBrush(QColor(255, 255, 255, 180))
-            rnd = random.Random(3)
-            for _ in range(25):
-                p.drawEllipse(QPointF(rnd.random() * w, rnd.random() * h * 0.4), 1.4, 1.4)
-        p.setBrush(QColor("#7cc6a4" if not nuit else "#2f5a4a"))
-        colline = QPainterPath(QPointF(0, h * 0.45))
-        colline.cubicTo(QPointF(w * 0.25, h * 0.32), QPointF(w * 0.5, h * 0.5), QPointF(w, h * 0.38))
-        colline.lineTo(QPointF(w, h * 0.46))
-        colline.lineTo(QPointF(0, h * 0.46))
-        p.drawPath(colline)
-        g2 = QLinearGradient(0, h * 0.45, 0, h)
-        g2.setColorAt(0, QColor("#4a90e2" if not nuit else "#1f3a6e"))
-        g2.setColorAt(1, QColor("#2a5fa8" if not nuit else "#10204a"))
-        p.fillRect(QRectF(0, h * 0.45, w, h * 0.55), g2)
-        p.setPen(QPen(QColor(255, 255, 255, 70), 2))
-        for i in range(7):
-            y = h * 0.52 + i * h * 0.065
-            x = (t * 18 + i * 60) % (w + 80) - 40
-            p.drawLine(QPointF(x, y), QPointF(x + 30, y))
-        bx, by = w * 0.55, h * 0.66
-        if self.etat in ("lance", "mord"):
-            dy = math.sin(t * 2.5) * 3
-            if self.etat == "mord":
-                dy = 10 + math.sin(t * 25) * 4
-            p.setPen(QPen(QColor(255, 255, 255, 140), 1))
-            p.drawLine(QPointF(w * 0.08, h * 0.2), QPointF(bx, by + dy - 8))
-            p.setPen(QPen(QColor("#2e1624"), 1.5))
-            p.setBrush(QColor("#e0483c"))
-            p.drawEllipse(QPointF(bx, by + dy - 4), 7, 7)
-            p.setBrush(QColor("#ffffff"))
-            p.drawEllipse(QPointF(bx, by + dy + 4), 7, 5)
-            if self.etat == "mord":
-                f = QFont()
-                f.setPixelSize(34)
-                f.setBold(True)
-                p.setFont(f)
-                p.setPen(QColor("#ffd166"))
-                p.drawText(QRectF(bx - 40, by - 80, 80, 50), Qt.AlignmentFlag.AlignCenter, "!")
-                p.setPen(QPen(QColor(255, 255, 255, 160), 2))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                r = 10 + (t * 40) % 30
-                p.drawEllipse(QPointF(bx, by + 8), r * 1.6, r * 0.5)
-        elif self.etat == "prise" and self.prise:
+        for (x, y, vx, vy, d0) in self.gouttes:          # éclaboussures
+            u = now - d0
+            gx, gy = (x + vx * u) * w, (y + vy * u + 0.45 * u * u) * h
+            p.setBrush(QColor(220, 240, 255, int(220 * (1 - u / 0.7))))
+            p.drawEllipse(QPointF(gx, gy), 2.2, 2.6)
+        # 🌿 la berge de gauche, avec Viki
+        p.setBrush(QColor(pal["terre"]))
+        berge = QPainterPath(QPointF(0, h * 0.5))
+        berge.cubicTo(QPointF(w * 0.14, h * 0.5), QPointF(w * 0.23, h * 0.66), QPointF(w * 0.24, h))
+        berge.lineTo(QPointF(0, h))
+        p.drawPath(berge)
+        p.setBrush(QColor(pal["berge"]))
+        herbe = QPainterPath(QPointF(0, h * 0.49))
+        herbe.cubicTo(QPointF(w * 0.13, h * 0.49), QPointF(w * 0.2, h * 0.62), QPointF(w * 0.215, h))
+        herbe.lineTo(QPointF(0, h))
+        p.drawPath(herbe)
+        rnd = random.Random(8)
+        for _ in range(9):                                # des fleurs sur l'herbe
+            fx, fy = rnd.uniform(0.01, 0.14), rnd.uniform(0.55, 0.97)
+            p.setBrush(QColor(rnd.choice(("#ffffff", "#ffd166", "#ff9ec7", "#c9a7ff"))))
+            p.drawEllipse(QPointF(fx * w, fy * h), 2.6, 2.6)
+        vx, vy = w * 0.33, h * 0.76
+        vt = now - self.v_t0
+        main = QPointF(w * 0.13, h * 0.52)
+        if self.avatar is not None and not self.avatar.isNull():
+            ph = h * 0.46
+            pm = self.avatar.scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
+            p.drawPixmap(int(w * 0.01), int(h * 0.84 - ph), pm)
+            main = QPointF(w * 0.01 + pm.width() * 0.78, h * 0.84 - ph * 0.55)
+        canne = QPointF(main.x() + w * 0.1, main.y() - h * 0.16)
+        p.setPen(QPen(QColor("#6b4423"), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(main, canne)
+        vdy = math.sin(vt * 2.2) * 2.5
+        if self.v_etat == "mord":
+            vdy = 8 + math.sin(vt * 25) * 3
+            p.setPen(QPen(QColor(255, 255, 255, 140), 1.4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            r = 8 + (vt * 30) % 18
+            p.drawEllipse(QPointF(vx, vy + 6), r * 1.5, r * 0.45)
+        p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+        p.drawLine(canne, QPointF(vx, vy + vdy - 6))
+        self._bouchon(p, QPointF(vx, vy + vdy), 5, "#d6457f")
+        if self.v_etat == "prise" and self.v_prise:
             f = QFont()
-            f.setPixelSize(64)
+            f.setPixelSize(38)
             p.setFont(f)
             p.setPen(QColor("#ffffff"))
-            y = by - 40 - min(1.0, t) * 30
-            p.drawText(QRectF(bx - 60, y - 40, 120, 90), Qt.AlignmentFlag.AlignCenter, self.prise)
+            u = min(1.0, vt / 0.6)
+            y = vy - 10 - math.sin(u * math.pi * 0.5) * 44
+            p.drawText(QRectF(vx - 40, y - 30, 80, 60), Qt.AlignmentFlag.AlignCenter, self.v_prise)
+        # 🪵 le ponton, à droite, d'où tu pêches
+        p.setPen(Qt.PenStyle.NoPen)
+        for px in (0.86, 0.95):                           # les pieux dans l'eau
+            p.setBrush(QColor("#5a3a22"))
+            p.drawRect(QRectF(px * w, h * 0.8, 8, h * 0.2))
+        planches = QPainterPath(QPointF(w * 0.82, h))
+        planches.lineTo(QPointF(w * 0.88, h * 0.78))
+        planches.lineTo(QPointF(w, h * 0.78))
+        planches.lineTo(QPointF(w, h))
+        planches.closeSubpath()
+        gp = QLinearGradient(0, h * 0.78, 0, h)
+        gp.setColorAt(0, QColor("#b07a48" if not nuit else "#6a4a30"))
+        gp.setColorAt(1, QColor("#8a5a32" if not nuit else "#4a3220"))
+        p.setBrush(gp)
+        p.drawPath(planches)
+        p.setPen(QPen(QColor(0, 0, 0, 50), 1.2))
+        for k in range(1, 6):
+            y = h * 0.78 + k * h * 0.044
+            x0 = w * 0.88 - (y - h * 0.78) / (h * 0.22) * w * 0.06
+            p.drawLine(QPointF(x0, y), QPointF(w, y))
+        # 🎣 ta canne, ta ligne, ton bouchon
+        base = QPointF(w * 0.96, h * 0.97)
+        bout = self._bout_canne()
+        canne = QPainterPath(base)
+        canne.quadTo(QPointF(base.x() - w * 0.06, base.y() - h * 0.45), bout)
+        p.setPen(QPen(QColor("#3b2418"), 3.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(canne)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#c9c9d4"))
+        p.drawEllipse(QPointF(base.x() - w * 0.012, base.y() - h * 0.12), 6, 6)   # le moulinet
+        if self.etat == "vol":
+            u = min(1.0, (now - self.t0) / 0.55)
+            a, b = bout, self._pt(self.cible)
+            pos = QPointF(a.x() + (b.x() - a.x()) * u, a.y() + (b.y() - a.y()) * u - math.sin(u * math.pi) * h * 0.18)
+            p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+            p.drawLine(bout, pos)
+            self._bouchon(p, pos, 7, "#e0483c")
+        elif self.etat in ("lance", "mord", "combat"):
+            bp = self._pt(self.bouchon)
+            dy = math.sin(t * 2.5) * 2.5
+            if self.etat == "mord":
+                dy = 10 + math.sin(t * 26) * 5
+            if self.etat == "combat":
+                dy = 6 + math.sin(t * 18) * 3
+            bpt = QPointF(bp.x(), bp.y() + dy)
+            ten = self.tension if self.etat == "combat" else 0.25
+            coul = QColor(255, 255, 255, 170) if ten < 0.8 else QColor(255, 170, 60, 230) if ten < 1 else QColor(
+                255, 70, 60, 240)
+            ligne = QPainterPath(bout)
+            mil = QPointF((bout.x() + bpt.x()) / 2, (bout.y() + bpt.y()) / 2 + (1 - min(1, ten)) * h * 0.08)
+            ligne.quadTo(mil, QPointF(bpt.x(), bpt.y() - 7))
+            p.setPen(QPen(coul, 1.2 + ten))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(ligne)
+            self._bouchon(p, bpt, 7, "#e0483c")
+            if self.etat == "mord":
+                p.fillRect(QRectF(0, 0, w, h), QColor(255, 209, 102, int(30 + 25 * math.sin(t * 12))))
+                p.setPen(QPen(QColor(255, 255, 255, 170), 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                r = 10 + (t * 40) % 30
+                p.drawEllipse(QPointF(bpt.x(), bpt.y() + 6), r * 1.6, r * 0.5)
+                self._bulle(p, QPointF(bpt.x(), bpt.y() - 46), "!", "#ff8a3c")
+            if self.etat == "combat":
+                self._jauges(p)
+        if self.etat in ("attente", "prise") and self.vise is not None:     # où l'on va lancer
+            vp = self._pt(self.vise)
+            loin = self._loin(self.vise)
+            p.setPen(QPen(QColor(255, 255, 255, 200), 2, Qt.PenStyle.DashLine))
+            p.setBrush(QColor(255, 255, 255, 30))
+            p.drawEllipse(vp, 16, 6)
+            f = QFont()
+            f.setPixelSize(12)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor("#ffd166"))
+            p.drawText(QRectF(vp.x() - 40, vp.y() - 28, 80, 18), Qt.AlignmentFlag.AlignCenter,
+                       "★" * (1 + int(loin * 2.2)))
+        if nuit:                                          # des lucioles sur la berge
+            for k in range(7):
+                x = w * (0.03 + 0.2 * ((k * 0.37 + t * 0.02) % 1))
+                y = h * (0.55 + 0.35 * ((k * 0.61) % 1)) + math.sin(t * 1.3 + k) * 10
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(255, 240, 140, int(120 + 120 * math.sin(t * 3 + k * 2))))
+                p.drawEllipse(QPointF(x, y), 2.2, 2.2)
+        else:                                             # une libellule
+            x = w * (0.45 + 0.25 * math.sin(t * 0.4))
+            y = h * (0.5 + 0.04 * math.sin(t * 1.7))
+            p.setPen(QPen(QColor("#2a6f97"), 2))
+            p.drawLine(QPointF(x - 7, y), QPointF(x + 7, y))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(200, 235, 255, 150))
+            a = 3 + 2 * abs(math.sin(t * 30))
+            p.drawEllipse(QPointF(x + 1, y - a), 5, a)
+            p.drawEllipse(QPointF(x + 1, y + a), 5, a)
+        for k in range(6):                                # roseaux au premier plan
+            x = w * (0.2 + k * 0.012)
+            bal = math.sin(t * 1.4 + k) * 4
+            p.setPen(QPen(QColor("#3f7a3a" if not nuit else "#244a2a"), 2.2))
+            p.drawLine(QPointF(x, h), QPointF(x + bal, h * (0.8 - 0.02 * (k % 3))))
+            if k % 2 == 0:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#7a4a28"))
+                p.drawRoundedRect(QRectF(x + bal - 2.5, h * (0.8 - 0.02 * (k % 3)) - 10, 5, 13), 2.5, 2.5)
+        if self.saut:                                     # le poisson saute hors de l'eau
+            emo, d0, t0 = self.saut
+            u = (now - t0) / 0.9
+            if u >= 1:
+                self.saut = None
+            else:
+                a = self._pt(d0)
+                b = QPointF(w * 0.5, h * 0.42)
+                x = a.x() + (b.x() - a.x()) * u
+                y = a.y() + (b.y() - a.y()) * u - math.sin(u * math.pi) * h * 0.25
+                f = QFont()
+                f.setPixelSize(int(40 + 30 * u))
+                p.setFont(f)
+                p.save()
+                p.translate(x, y)
+                p.rotate(-30 + 60 * u)
+                p.drawText(QRectF(-60, -50, 120, 100), Qt.AlignmentFlag.AlignCenter, emo)
+                p.restore()
+        if self.carte and not self.saut:
+            self._carte(p)
+
+    def _bouchon(self, p, pt, r, coul):
+        p.setPen(QPen(QColor("#2e1624"), 1.2))
+        p.setBrush(QColor(coul))
+        p.drawEllipse(QPointF(pt.x(), pt.y() - r * 0.55), r, r)
+        p.setBrush(QColor("#ffffff"))
+        p.drawEllipse(QPointF(pt.x(), pt.y() + r * 0.5), r, r * 0.7)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 160))
+        p.drawEllipse(QPointF(pt.x() - r * 0.35, pt.y() - r * 0.9), r * 0.3, r * 0.22)
+
+    def _bulle(self, p, pt, txt, coul):
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(coul))
+        p.drawEllipse(pt, 17, 17)
+        f = QFont()
+        f.setPixelSize(22)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(QRectF(pt.x() - 17, pt.y() - 17, 34, 34), Qt.AlignmentFlag.AlignCenter, txt)
+
+    def _jauges(self, p):
+        """La tension du fil (à droite) et la distance du poisson (en haut)."""
+        w, h = self.width(), self.height()
+        jr = QRectF(w - 34, h * 0.12, 16, h * 0.56)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 90))
+        p.drawRoundedRect(jr.adjusted(-5, -5, 5, 5), 12, 12)
+        for (a, b, coul) in ((0, 0.1, "#7aa7d8"), (0.1, 0.8, "#55b061"), (0.8, 1.0, "#f0a33a"), (1.0, 1.25, "#e0483c")):
+            p.setBrush(QColor(coul))
+            p.drawRect(QRectF(jr.left(), jr.bottom() - jr.height() * b / 1.25, jr.width(),
+                              jr.height() * (b - a) / 1.25))
+        y = jr.bottom() - jr.height() * min(1.25, self.tension) / 1.25
+        p.setBrush(QColor("#ffffff"))
+        p.setPen(QPen(QColor("#2e1624"), 1.5))
+        p.drawRoundedRect(QRectF(jr.left() - 6, y - 4, jr.width() + 12, 8), 4, 4)
+        f = QFont()
+        f.setPixelSize(16)
+        p.setFont(f)
+        p.drawText(QRectF(jr.left() - 12, jr.bottom() + 6, 40, 22), Qt.AlignmentFlag.AlignCenter, "🧵")
+        br = QRectF(w * 0.3, 10, w * 0.4, 12)                 # la distance qui reste
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 90))
+        p.drawRoundedRect(br.adjusted(-4, -4, 4, 4), 10, 10)
+        p.setBrush(QColor("#ffd166"))
+        p.drawRoundedRect(QRectF(br.left(), br.top(), br.width() * min(1, self.progres), br.height()), 6, 6)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(QRectF(br.left() - 30, br.top() - 6, 26, 24), Qt.AlignmentFlag.AlignCenter, "🐟")
+        p.drawText(QRectF(br.right() + 4, br.top() - 6, 26, 24), Qt.AlignmentFlag.AlignCenter, "🎣")
+        if self.tension >= 1.0 and int(time.monotonic() * 6) % 2:
+            self._bulle(p, QPointF(jr.left() - 26, y), "!", "#e0483c")
+
+    def _carte(self, p):
+        """La belle carte de la prise : émoji, nom, taille, étoiles, nouveau / record."""
+        emo, nom, taille, rare, nouveau, record, t0 = self.carte
+        u = time.monotonic() - t0
+        if u > 4.2:
+            self.carte = None
+            return
+        a = min(1.0, u / 0.25) * (1.0 if u < 3.7 else max(0.0, (4.2 - u) / 0.5))
+        w, h = self.width(), self.height()
+        cw, ch = min(300, w * 0.6), 168
+        r = QRectF((w - cw) / 2, h * 0.2 + (1 - min(1.0, u / 0.25)) * 20, cw, ch)
+        p.setOpacity(a)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 70))
+        p.drawRoundedRect(r.translated(3, 6), 20, 20)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0, QColor("#fffaf2"))
+        g.setColorAt(1, QColor({1: "#e9f4ff", 2: "#efe6ff", 3: "#fff1c9"}[rare]))
+        p.setBrush(g)
+        p.setPen(QPen(QColor({1: "#9cc3e6", 2: "#b79cf0", 3: "#e8b931"}[rare]), 3))
+        p.drawRoundedRect(r, 20, 20)
+        f = QFont()
+        f.setPixelSize(54)
+        p.setFont(f)
+        p.drawText(QRectF(r.left(), r.top() + 6, r.width(), 64), Qt.AlignmentFlag.AlignCenter, emo)
+        f.setPixelSize(18)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#2e1624"))
+        p.drawText(QRectF(r.left(), r.top() + 72, r.width(), 26), Qt.AlignmentFlag.AlignCenter, tr(nom))
+        f.setPixelSize(14)
+        f.setBold(False)
+        p.setFont(f)
+        p.setPen(QColor("#6b5a66"))
+        p.drawText(QRectF(r.left(), r.top() + 98, r.width(), 22), Qt.AlignmentFlag.AlignCenter,
+                   f"{str(taille).replace('.', ',')} cm   ·   " + "★" * rare)
+        badges = [x for x, ok in ((tr("✨ Nouveau !"), nouveau), (tr("🏆 Record !"), record)) if ok]
+        if badges:
+            f.setBold(True)
+            f.setPixelSize(13)
+            p.setFont(f)
+            p.setPen(QColor("#d6457f"))
+            p.drawText(QRectF(r.left(), r.top() + 124, r.width(), 22), Qt.AlignmentFlag.AlignCenter,
+                       "   ".join(badges))
+        p.setOpacity(1.0)
+
+
+def _lisse_d(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
+
+
+# ------------------------------------------------------------------ 🌱 le jardin, dessiné : elle jardine, tu l'aides
+def _duree(s):
+    m = max(1, int(round(s / 60)))
+    return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d}"
+
+
+def dessiner_plante(p, cle, f, x, base, ech, t, k):
+    """Une plante, selon son espèce et son âge (f : 0 → 1). ech : l'échelle (la hauteur de la parcelle)."""
+    s = min(1.0, f)
+    bal = math.sin(t * 1.6 + x * 0.05 + k) * 2 * s
+    vert, vert2 = QColor("#4fa35b"), QColor("#3d8a4a")
+    p.setPen(Qt.PenStyle.NoPen)
+    if f < 0.12:                                          # la graine dans sa petite butte
+        p.setBrush(QColor(0, 0, 0, 40))
+        p.drawEllipse(QPointF(x, base + 1), 7, 3)
+        p.setBrush(QColor("#7a5232"))
+        p.drawEllipse(QPointF(x, base - 1), 6, 3)
+        if f > 0.05:
+            p.setPen(QPen(vert, 2))
+            p.drawLine(QPointF(x, base - 2), QPointF(x + 1, base - 7))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(vert)
+            p.drawEllipse(QPointF(x - 3, base - 8), 3, 1.6)
+            p.drawEllipse(QPointF(x + 4, base - 8), 3, 1.6)
+        return
+
+    def feuille(cx, cy, rx, ry, angle, coul=vert):
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(angle)
+        p.setBrush(coul)
+        p.drawEllipse(QPointF(0, 0), rx, ry)
+        p.setPen(QPen(QColor(255, 255, 255, 60), 1))
+        p.drawLine(QPointF(-rx * 0.8, 0), QPointF(rx * 0.8, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.restore()
+
+    if cle == "salade":                                    # une rosette de feuilles frisées
+        r = ech * (0.08 + 0.14 * s)
+        for n in range(7):
+            a = n * 360 / 7 + 10
+            feuille(x + math.cos(math.radians(a)) * r * 0.55, base - r * 0.5 + math.sin(math.radians(a)) * r * 0.25,
+                    r * 0.7, r * 0.38, a, vert if n % 2 else QColor("#6cc070"))
+        p.setBrush(QColor("#b9e48a"))
+        p.drawEllipse(QPointF(x, base - r * 0.55), r * 0.4, r * 0.3)
+    elif cle == "carotte":                                 # fanes plumeuses, et le haut orange qui dépasse
+        hh = ech * (0.15 + 0.35 * s)
+        for n in (-1, 0, 1):
+            top = QPointF(x + n * hh * 0.25 + bal, base - hh * (1 - 0.15 * abs(n)))
+            p.setPen(QPen(vert2, 1.6))
+            p.drawLine(QPointF(x, base - 2), top)
+            p.setPen(Qt.PenStyle.NoPen)
+            for m in range(4):
+                u = 0.35 + m * 0.18
+                cx = x + (top.x() - x) * u
+                cy = base + (top.y() - base) * u
+                feuille(cx - 3, cy, 3.5, 1.6, -30, vert)
+                feuille(cx + 3, cy, 3.5, 1.6, 30, vert)
+        if f >= 0.6:
+            orange = QPainterPath(QPointF(x - 6, base - 3))
+            orange.lineTo(QPointF(x + 6, base - 3))
+            orange.lineTo(QPointF(x, base + 8 * s))
+            orange.closeSubpath()
+            p.setBrush(QColor("#f08a24"))
+            p.drawPath(orange)
+    elif cle == "fraise":                                  # touffe basse, fleurs blanches puis fraises
+        r = ech * (0.06 + 0.1 * s)
+        for n in range(3):
+            a = -150 + n * 60
+            cx = x + math.cos(math.radians(a)) * r * 1.2 + bal
+            cy = base - r * 0.9 + math.sin(math.radians(a)) * r * 0.6
+            p.setPen(QPen(vert2, 1.4))
+            p.drawLine(QPointF(x, base), QPointF(cx, cy))
+            p.setPen(Qt.PenStyle.NoPen)
+            for d in (-30, 0, 30):
+                feuille(cx + math.sin(math.radians(d)) * r * 0.5, cy - math.cos(math.radians(d)) * r * 0.4,
+                        r * 0.45, r * 0.3, d + 90, vert)
+        if 0.55 <= f < 1:
+            for dx in (-r, r * 0.8):
+                p.setBrush(QColor("#ffffff"))
+                for n in range(5):
+                    a = n * math.pi * 2 / 5
+                    p.drawEllipse(QPointF(x + dx + math.cos(a) * 2.6, base - 3 + math.sin(a) * 2.6), 2.2, 2.2)
+                p.setBrush(QColor("#ffd166"))
+                p.drawEllipse(QPointF(x + dx, base - 3), 1.6, 1.6)
+        if f >= 1:
+            for dx in (-r * 1.1, 0, r * 1.0):
+                fr = QPainterPath(QPointF(x + dx - 5, base - 6))
+                fr.quadTo(QPointF(x + dx, base - 9), QPointF(x + dx + 5, base - 6))
+                fr.quadTo(QPointF(x + dx + 3, base + 4), QPointF(x + dx, base + 6))
+                fr.quadTo(QPointF(x + dx - 3, base + 4), QPointF(x + dx - 5, base - 6))
+                p.setBrush(QColor("#e0293c"))
+                p.drawPath(fr)
+                p.setBrush(QColor("#ffe08a"))
+                for (ex, ey) in ((-2, -2), (2, -1), (0, 2)):
+                    p.drawEllipse(QPointF(x + dx + ex, base + ey), 0.7, 0.7)
+                p.setBrush(vert)
+                p.drawEllipse(QPointF(x + dx, base - 7), 4, 1.6)
+    elif cle == "tomate":                                  # un tuteur, la tige qui grimpe, fleurs puis tomates
+        hh = ech * (0.2 + 0.5 * s)
+        p.setPen(QPen(QColor("#a07a4a"), 2.4))
+        p.drawLine(QPointF(x + 5, base + 2), QPointF(x + 5, base - ech * 0.72))
+        tige = QPainterPath(QPointF(x, base))
+        tige.cubicTo(QPointF(x - 6 + bal, base - hh * 0.3), QPointF(x + 8 + bal, base - hh * 0.6),
+                     QPointF(x + 2 + bal, base - hh))
+        p.setPen(QPen(vert2, 2.4))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(tige)
+        p.setPen(Qt.PenStyle.NoPen)
+        for m in range(1, 5):
+            u = m / 5
+            cy = base - hh * u
+            feuille(x - 7 + bal * u, cy, 6 * s + 2, 3 * s + 1, -25, vert)
+            feuille(x + 9 + bal * u, cy - 4, 6 * s + 2, 3 * s + 1, 25, vert)
+        if 0.55 <= f < 1:
+            p.setBrush(QColor("#ffd94a"))
+            for m in (0.5, 0.8):
+                p.drawEllipse(QPointF(x + 2 + bal, base - hh * m), 2.6, 2.6)
+        if f >= 1:
+            for (dx, m) in ((-6, 0.45), (8, 0.62), (-2, 0.8)):
+                cx, cy = x + dx + bal, base - hh * m
+                p.setBrush(QColor("#e8412f"))
+                p.drawEllipse(QPointF(cx, cy), 6, 5.5)
+                p.setBrush(QColor(255, 255, 255, 120))
+                p.drawEllipse(QPointF(cx - 2, cy - 2), 1.8, 1.4)
+                p.setBrush(vert2)
+                p.drawEllipse(QPointF(cx, cy - 5), 3, 1.4)
+    elif cle == "tournesol":                               # grande tige, puis la fleur qui suit le soleil
+        hh = ech * (0.25 + 0.75 * s)
+        top = QPointF(x + bal * 2, base - hh)
+        p.setPen(QPen(vert2, 3))
+        p.drawLine(QPointF(x, base), top)
+        p.setPen(Qt.PenStyle.NoPen)
+        feuille(x - 8, base - hh * 0.35, 9 * s + 3, 4 * s + 2, -20, vert)
+        feuille(x + 8, base - hh * 0.55, 9 * s + 3, 4 * s + 2, 20, vert)
+        if f >= 0.5:
+            r = 4 + 9 * max(0.0, (f - 0.5) / 0.5)
+            if f >= 0.85:
+                p.setBrush(QColor("#ffc91f"))
+                for n in range(12):
+                    a = n * 30 + t * 4
+                    p.save()
+                    p.translate(top)
+                    p.rotate(a)
+                    p.drawEllipse(QPointF(r * 1.1, 0), r * 0.6, r * 0.25)
+                    p.restore()
+                p.setBrush(QColor("#6b3f1d"))
+                p.drawEllipse(top, r * 0.7, r * 0.7)
+            else:
+                p.setBrush(QColor("#79b84a"))
+                p.drawEllipse(top, r * 0.6, r * 0.6)
+    elif cle == "citrouille":                              # une liane qui court, puis la citrouille
+        ln = ech * (0.2 + 0.45 * s)
+        liane = QPainterPath(QPointF(x - ln, base - 2))
+        liane.cubicTo(QPointF(x - ln * 0.5, base - 10), QPointF(x + ln * 0.3, base + 4), QPointF(x + ln, base - 4))
+        p.setPen(QPen(vert2, 2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(liane)
+        p.setPen(Qt.PenStyle.NoPen)
+        for u in (0.15, 0.45, 0.8):
+            feuille(x - ln + 2 * ln * u, base - 9, 7 * s + 3, 5 * s + 2, 0, vert if u != 0.45 else QColor("#5fb36a"))
+        if f >= 0.45:
+            g = max(0.3, min(1.0, (f - 0.45) / 0.55))
+            rx, ry = 13 * g, 9 * g
+            coul = QColor("#f28c28") if f >= 1 else QColor("#9ccc5a")
+            p.setBrush(coul.darker(115))
+            p.drawEllipse(QPointF(x, base - ry * 0.4), rx, ry)
+            p.setBrush(coul)
+            p.drawEllipse(QPointF(x, base - ry * 0.4), rx * 0.55, ry)
+            p.setBrush(QColor("#6b4423"))
+            p.drawRect(QRectF(x - 1.5, base - ry * 1.4 - 4, 3, 5))
+
+
+class JardinScene(QWidget):
+    """Six parcelles dans un vrai petit jardin. Viki va de l'une à l'autre : elle arrose ce qui a soif, récolte ce
+    qui est mûr, enlève les mauvaises herbes et les escargots, et plante parfois une salade en cadeau.
+    Clique sur une parcelle pour l'aider : la bulle te dit ce que tu vas faire."""
+
+    def __init__(self, det, avatar=None):
+        super().__init__()
+        self.det = det
+        self.avatar = avatar
+        self.setMinimumHeight(360)
+        self.setMouseTracking(True)
+        self.survol = -1
+        self.vx = 0.5                     # position de Viki (0..1 de la largeur)
+        self.cible = None                 # (parcelle, tâche)
+        self.outil, self.outil_t = "", 0.0
+        self.t0 = time.monotonic()
+        self.effets = []                  # ("eau" | "terre" | "panier" | "bravo", parcelle, début, texte)
+        self.horloge = QTimer(self, interval=33, timeout=self._tick)
+        self.horloge.start()
+        self.cerveau = QTimer(self, singleShot=True, timeout=self._choisir)
+        self.cerveau.start(2500)
+
+    # ---- géométrie
+    def _rects(self):
+        w, h = self.width(), self.height()
+        top = h * 0.4
+        pw, ph = w * 0.25, (h * 0.84 - top) / 2 - 12
+        out = []
+        for i in range(PARCELLES):
+            r, c = divmod(i, 3)
+            x = w * 0.08 + c * (pw + w * 0.045)
+            y = top + 10 + r * (ph + 22)
+            out.append(QRectF(x, y, pw, ph))
+        return out
+
+    def _ici(self, pos):
+        for i, r in enumerate(self._rects()):
+            if r.contains(pos):
+                return i
+        return -1
+
+    def _intrus(self, pl):
+        return pl and (pl.get("herbe") or pl.get("escargot"))
+
+    def _action(self, i):
+        """Ce qu'un clic fera sur cette parcelle (pour la bulle)."""
+        d = self.det.d["jardin"]
+        pl = d[i] if i < len(d) else None
+        if self._intrus(pl):
+            return "🧤 " + tr("Enlever l'intrus") + " (+1 🐚)"
+        if not pl:
+            cle = self.det.graine_choisie
+            if int(self.det.d["graines"].get(cle, 0)) <= 0:
+                cle = next((k for k, n in self.det.d["graines"].items() if n > 0), None)
+            if not cle:
+                return "🛒 " + tr("Plus de graines : achète-en en bas !")
+            g = next(x for x in GRAINES if x[0] == cle)
+            return "🌱 " + tr("Planter :") + f" {g[2]} {tr(g[1])}"
+        g = next((x for x in GRAINES if x[0] == pl["graine"]), GRAINES[0])
+        if self.det._pousse(pl) >= 1:
+            return "🧺 " + tr("Récolter") + f" (+{g[5]} 🐚)"
+        if not (pl.get("arrose") and time.time() - pl["arrose"] < 4 * 3600):
+            return "💧 " + tr("Arroser (ça pousse 2× plus vite)")
+        return "🌿 " + tr("Ça pousse… déjà arrosé !")
+
+    def effet(self, sorte, i, texte=""):
+        self.effets.append((sorte, i, time.monotonic(), texte))
+
+    # ---- Viki
+    def _taches(self):
+        d, now = self.det.d["jardin"], time.time()
+        t = []
+        for i, pl in enumerate(d[:PARCELLES]):
+            if not pl:
+                continue
+            if self._intrus(pl):
+                t.append((i, "intrus"))
+                continue
+            f = self.det._pousse(pl)
+            if f >= 1:
+                pl.setdefault("mur", now)
+                if now - pl["mur"] > 120:
+                    t.append((i, "recolte"))
+            elif not (pl.get("arrose") and now - pl["arrose"] < 4 * 3600):
+                t.append((i, "arrose"))
+        vides = [i for i, pl in enumerate(d[:PARCELLES]) if not pl]
+        if vides and random.random() < 0.25:
+            t.append((random.choice(vides), "plante"))
+        return t
+
+    def _choisir(self):
+        self.cerveau.start(random.randint(3500, 6500))
+        if not self.isVisible():
+            return
+        d = self.det.d["jardin"]
+        plantees = [i for i, pl in enumerate(d[:PARCELLES]) if pl and not self._intrus(pl)]
+        if plantees and random.random() < 0.07:            # de temps en temps, un intrus arrive
+            pl = d[random.choice(plantees)]
+            pl["escargot" if random.random() < 0.35 else "herbe"] = True
+            self.det._save()
+        if self.cible:
+            return
+        t = self._taches()
+        if t:
+            self.cible = random.choice(t)
+        elif random.random() < 0.5:
+            self.cible = (random.randrange(PARCELLES), "flane")
+
+    def _tick(self):
+        if not self.isVisible():
+            return
+        if self.cible:
+            r = self._rects()[self.cible[0]]
+            but = (r.center().x() - r.width() * 0.62) / max(1, self.width())
+            dx = but - self.vx
+            if abs(dx) > 0.004:
+                self.vx += max(-0.006, min(0.006, dx))
+            elif not self.outil:
+                self._agir()
+        if self.outil and time.monotonic() - self.outil_t > 1.6:
+            self.outil = ""
+            self.cible = None
+        now = time.monotonic()
+        self.effets = [e for e in self.effets if now - e[2] < 1.4]
+        self.update()
+
+    def _agir(self):
+        i, tache = self.cible
+        d = self.det.d["jardin"]
+        pl = d[i]
+        self.outil_t = time.monotonic()
+        if tache == "intrus" and self._intrus(pl):
+            pl.pop("herbe", None)
+            pl.pop("escargot", None)
+            self.outil = "🧤"
+            self.det._son("plante", 0.3)
+            self.effet("terre", i)
+        elif tache == "arrose" and pl and self.det._pousse(pl) < 1:
+            pl["arrose"] = time.time()
+            self.outil = "💧"
+            self.det._son("arrose", 0.35)
+            self.det._live("jardin_arrose")
+            self.effet("eau", i)
+        elif tache == "recolte" and pl and self.det._pousse(pl) >= 1:
+            g = next((x for x in GRAINES if x[0] == pl["graine"]), GRAINES[0])
+            self.outil = "🧺"
+            self.det._son("recolte", 0.4)
+            self.effet("panier", i, f"{g[2]} +{g[5]} 🐚")
+            self.det._recolter(i, par_elle=True)
+            self.det._live("jardin_recolte")
+        elif tache == "plante" and not pl:
+            d[i] = {"graine": "salade", "t": time.time(), "arrose": time.time()}
+            self.outil = "🌱"
+            self.det._son("plante", 0.4)
+            self.det._live("jardin_plante")
+            self.effet("terre", i)
+        else:
+            self.outil = "🎵" if tache == "flane" else ""
+            if not self.outil:
+                self.cible = None
+                return
+        self.det._save()
+        self.det._maj_jardin()
+
+    def aide(self, i):
+        """Tu as cliqué : si elle allait justement s'en occuper, elle te remercie."""
+        if self.cible and self.cible[0] == i and self.cible[1] != "flane" and not self.outil:
+            self.cible = None
+            self.det._live("jardin_merci")
+
+    # ---- dessin
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        mo = moment()
+        pal = PALETTES[mo]
+        nuit = mo == "nuit"
+        t = time.monotonic() - self.t0
+        horizon = h * 0.3
+        dessiner_ciel(p, w, h, horizon, t, pal, nuit)
+        dessiner_lointain(p, w, horizon, pal)
+        g = QLinearGradient(0, horizon, 0, h)
+        g.setColorAt(0, QColor(pal["colline"]).lighter(105))
+        g.setColorAt(1, QColor(pal["berge"]).darker(110))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.fillRect(QRectF(0, horizon, w, h - horizon), g)
+        # la cabane à outils, et un arbre
+        cab = QRectF(w * 0.015, horizon - h * 0.02, w * 0.11, h * 0.13)
+        p.setBrush(QColor("#c98a5a" if not nuit else "#6a4a32"))
+        p.drawRect(cab)
+        toit = QPainterPath(QPointF(cab.left() - 6, cab.top()))
+        toit.lineTo(QPointF(cab.center().x(), cab.top() - h * 0.07))
+        toit.lineTo(QPointF(cab.right() + 6, cab.top()))
+        toit.closeSubpath()
+        p.setBrush(QColor("#b5453a" if not nuit else "#5a2a28"))
+        p.drawPath(toit)
+        p.setBrush(QColor("#7a4a2a"))
+        p.drawRect(QRectF(cab.center().x() - cab.width() * 0.15, cab.bottom() - cab.height() * 0.6,
+                          cab.width() * 0.3, cab.height() * 0.6))
+        p.setBrush(QColor("#ffe9a8" if nuit else "#bfe3ff"))
+        p.drawRect(QRectF(cab.left() + cab.width() * 0.08, cab.top() + cab.height() * 0.2, cab.width() * 0.18,
+                          cab.height() * 0.22))
+        tx = w * 0.93
+        p.setBrush(QColor("#7a4a2a"))
+        p.drawRect(QRectF(tx - 6, horizon - h * 0.08, 12, h * 0.16))
+        for (dx, dy, r) in ((0, -0.14, 0.075), (-0.035, -0.1, 0.06), (0.035, -0.1, 0.06)):
+            p.setBrush(QColor(pal["arbres"]).lighter(125))
+            p.drawEllipse(QPointF(tx + dx * w, horizon + dy * h), r * w, r * w * 0.85)
+        if not nuit:
+            p.setBrush(QColor("#e8412f"))
+            for (dx, dy) in ((-0.03, -0.12), (0.02, -0.16), (0.04, -0.09)):
+                p.drawEllipse(QPointF(tx + dx * w, horizon + dy * h), 3.5, 3.5)
+        # la clôture, avec des fleurs à son pied
+        p.setPen(QPen(QColor("#f1e4cc" if not nuit else "#7a6a58"), 5, Qt.PenStyle.SolidLine,
+                      Qt.PenCapStyle.RoundCap))
+        for k in range(int(w * 0.14), int(w * 0.86), 24):
+            p.drawLine(QPointF(k, horizon + h * 0.02), QPointF(k, horizon + h * 0.1))
+        p.setPen(QPen(QColor("#e6d6b8" if not nuit else "#6a5a48"), 3))
+        p.drawLine(QPointF(w * 0.13, horizon + h * 0.04), QPointF(w * 0.87, horizon + h * 0.04))
+        p.drawLine(QPointF(w * 0.13, horizon + h * 0.08), QPointF(w * 0.87, horizon + h * 0.08))
+        rnd = random.Random(4)
+        p.setPen(Qt.PenStyle.NoPen)
+        for _ in range(26):
+            fx = rnd.uniform(0.14, 0.86) * w
+            fy = horizon + h * rnd.uniform(0.095, 0.12)
+            p.setBrush(QColor(rnd.choice(("#ff8fb8", "#ffd166", "#c9a7ff", "#ffffff", "#ff7b54"))))
+            for n in range(5):
+                a = n * math.pi * 2 / 5
+                p.drawEllipse(QPointF(fx + math.cos(a) * 2.6, fy + math.sin(a) * 2.6), 2.2, 2.2)
+        # l'allée où marche Viki
+        allee = QRectF(0, h * 0.88, w, h * 0.12)
+        p.setBrush(QColor("#e2cfa6" if not nuit else "#6a5a40"))
+        p.drawRect(allee)
+        for _ in range(30):
+            p.setBrush(QColor(0, 0, 0, 22))
+            p.drawEllipse(QPointF(rnd.uniform(0, w), rnd.uniform(allee.top() + 4, h - 3)), rnd.uniform(3, 7), 2.4)
+        now = time.time()
+        d = self.det.d["jardin"]
+        fp = QFont()
+        for i, r in enumerate(self._rects()):
+            pl = d[i] if i < len(d) else None
+            mouille = pl and pl.get("arrose") and now - pl["arrose"] < 4 * 3600
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 45))
+            p.drawRoundedRect(r.translated(2, 5), 10, 10)
+            p.setBrush(QColor("#9a6a3c"))                         # le cadre en bois
+            p.drawRoundedRect(r, 10, 10)
+            p.setBrush(QColor("#7d5330"))
+            p.drawRoundedRect(QRectF(r.left(), r.bottom() - 7, r.width(), 7), 4, 4)
+            terre = r.adjusted(7, 7, -7, -10)
+            gt = QLinearGradient(terre.topLeft(), terre.bottomLeft())
+            gt.setColorAt(0, QColor("#5a3a22" if mouille else "#8a5e38"))
+            gt.setColorAt(1, QColor("#4a2e1a" if mouille else "#74492a"))
+            p.setBrush(gt)
+            p.drawRoundedRect(terre, 6, 6)
+            gr_rnd = random.Random(i * 31)
+            p.setBrush(QColor(255, 255, 255, 25 if not mouille else 12))
+            for _ in range(18):
+                p.drawEllipse(QPointF(gr_rnd.uniform(terre.left() + 4, terre.right() - 4),
+                                      gr_rnd.uniform(terre.top() + 4, terre.bottom() - 4)), 1.4, 1.0)
+            p.setPen(QPen(QColor(0, 0, 0, 35), 1.4))
+            for k in range(1, 3):
+                y = terre.top() + terre.height() * k / 3
+                p.drawLine(QPointF(terre.left() + 8, y), QPointF(terre.right() - 8, y))
+            if mouille:                                       # des reflets d'eau
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(150, 200, 255, 60))
+                p.drawEllipse(QPointF(terre.left() + terre.width() * 0.3, terre.center().y()), 9, 3)
+                p.drawEllipse(QPointF(terre.left() + terre.width() * 0.72, terre.top() + terre.height() * 0.7), 7, 2.4)
+            if i == self.survol:
+                p.setPen(QPen(QColor("#ffffff"), 3))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(r.adjusted(-3, -3, 3, 3), 12, 12)
+            if not pl:
+                p.setPen(QColor(255, 255, 255, 140))
+                fp.setPixelSize(int(r.height() * 0.3))
+                p.setFont(fp)
+                p.drawText(terre, Qt.AlignmentFlag.AlignCenter, "+")
+                continue
+            gr = next((x for x in GRAINES if x[0] == pl["graine"]), GRAINES[0])
+            f = self.det._pousse(pl)
+            base = terre.bottom() - terre.height() * 0.32
+            offs = (-1, 1) if gr[0] == "citrouille" else (-1, 0, 1)
+            for k in offs:
+                x = terre.center().x() + k * terre.width() * (0.3 if gr[0] != "citrouille" else 0.24)
+                dessiner_plante(p, gr[0], f, x, base, r.height(), t, k + i)
+            if pl.get("herbe"):                                  # la mauvaise herbe
+                hx = terre.left() + terre.width() * 0.15
+                p.setPen(QPen(QColor("#6f8f2f"), 2))
+                for a in (-30, -10, 10, 30):
+                    p.drawLine(QPointF(hx, base + 4), QPointF(hx + math.sin(math.radians(a)) * 12,
+                                                              base + 4 - math.cos(math.radians(a)) * 14))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#ffe14d"))
+                p.drawEllipse(QPointF(hx + 3, base - 12), 3, 3)
+            if pl.get("escargot"):                               # l'escargot qui grignote
+                fp.setPixelSize(18)
+                p.setFont(fp)
+                ex = terre.left() + terre.width() * (0.6 + 0.2 * math.sin(t * 0.3 + i))
+                p.drawText(QRectF(ex - 14, base - 4, 28, 24), Qt.AlignmentFlag.AlignCenter, "🐌")
+            if f >= 1:                                           # ça brille : c'est mûr
+                p.setPen(QPen(QColor(255, 236, 140, int(120 + 100 * math.sin(t * 4))), 2.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(r.adjusted(2, 2, -2, -2), 9, 9)
+                for n in range(3):                               # et ça scintille
+                    a = t * 1.5 + n * 2.1
+                    sx = r.left() + r.width() * (0.5 + 0.42 * math.cos(a))
+                    sy = r.top() + r.height() * (0.45 + 0.35 * math.sin(a * 1.3))
+                    p.setPen(QPen(QColor(255, 250, 200, 200), 1.6))
+                    p.drawLine(QPointF(sx - 4, sy), QPointF(sx + 4, sy))
+                    p.drawLine(QPointF(sx, sy - 4), QPointF(sx, sy + 4))
+            # la petite étiquette : nom, progression, temps restant
+            pill = QRectF(r.left() + 8, r.bottom() - 26, r.width() - 16, 16)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(30, 20, 10, 150))
+            p.drawRoundedRect(pill, 8, 8)
+            barre = QRectF(pill.left() + 3, pill.bottom() - 5, (pill.width() - 6) * min(1.0, f), 3)
+            p.setBrush(QColor("#ffd166" if f >= 1 else "#8fd18a"))
+            p.drawRoundedRect(barre, 1.5, 1.5)
+            fp.setPixelSize(10)
+            fp.setBold(True)
+            p.setFont(fp)
+            p.setPen(QColor("#fffaf0"))
+            if f >= 1:
+                reste = tr("Prêt !")
+            else:
+                reste_s = (1 - f) * gr[3] * 60
+                if mouille:
+                    reste_s = max(reste_s / 2, reste_s - (pl["arrose"] + 4 * 3600 - now))
+                reste = "~" + _duree(reste_s)
+            p.drawText(pill.adjusted(6, -3, -6, -3), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       f"{gr[2]} {tr(gr[1])}" + (" 💧" if mouille and f < 1 else ""))
+            p.drawText(pill.adjusted(6, -3, -6, -3), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, reste)
+            fp.setBold(False)
+        # les petites bêtes : papillons et abeilles le jour, lucioles la nuit
+        p.setPen(Qt.PenStyle.NoPen)
+        if nuit:
+            for k in range(10):
+                x = w * ((k * 0.37 + t * 0.015) % 1)
+                y = h * (0.42 + 0.4 * ((k * 0.61) % 1)) + math.sin(t * 1.3 + k) * 12
+                p.setBrush(QColor(255, 240, 140, int(120 + 120 * math.sin(t * 3 + k * 2))))
+                p.drawEllipse(QPointF(x, y), 2.4, 2.4)
+        else:
+            for k, coul in enumerate(("#ff8fb8", "#8fc8ff", "#ffd166")):
+                x = w * (0.2 + 0.6 * (0.5 + 0.5 * math.sin(t * 0.23 + k * 2)))
+                y = h * (0.45 + 0.25 * (0.5 + 0.5 * math.sin(t * 0.37 + k)))
+                a = 4 + 3 * abs(math.sin(t * 12 + k))
+                p.setBrush(QColor(coul))
+                p.drawEllipse(QPointF(x - a * 0.6, y), a * 0.7, a)
+                p.drawEllipse(QPointF(x + a * 0.6, y), a * 0.7, a)
+                p.setBrush(QColor("#3b2418"))
+                p.drawEllipse(QPointF(x, y), 1.2, 3)
+            fp.setPixelSize(14)
+            p.setFont(fp)
+            bx = w * (0.5 + 0.35 * math.sin(t * 0.6))
+            by = h * (0.5 + 0.08 * math.sin(t * 2.3))
+            p.drawText(QRectF(bx - 12, by - 12, 24, 24), Qt.AlignmentFlag.AlignCenter, "🐝")
+        # les effets : eau, terre, récolte qui s'envole
+        rects = self._rects()
+        maintenant = time.monotonic()
+        for sorte, i, d0, texte in self.effets:
+            u = (maintenant - d0) / 1.4
+            r = rects[i]
+            if sorte == "eau":
+                p.setBrush(QColor(120, 190, 255, int(220 * (1 - u))))
+                for n in range(14):
+                    x = r.left() + r.width() * ((n * 0.37) % 1)
+                    y = r.top() - 10 + ((u * 1.6 + n * 0.13) % 1) * r.height()
+                    p.drawEllipse(QPointF(x, y), 2, 3.4)
+            elif sorte == "terre":
+                p.setBrush(QColor(110, 70, 40, int(230 * (1 - u))))
+                for n in range(10):
+                    a = n * math.pi * 2 / 10
+                    p.drawEllipse(QPointF(r.center().x() + math.cos(a) * u * 40,
+                                          r.center().y() + math.sin(a) * u * 18 - math.sin(u * math.pi) * 14), 2.6, 2.6)
+            elif sorte == "panier":
+                x = r.center().x() + (24 - r.center().x()) * _lisse_d(u)
+                y = r.center().y() + (18 - r.center().y()) * _lisse_d(u) - math.sin(u * math.pi) * 40
+                fp.setPixelSize(int(26 - 8 * u))
+                fp.setBold(True)
+                p.setFont(fp)
+                p.setOpacity(max(0.0, 1 - u * 0.7))
+                p.setPen(QColor("#ffffff"))
+                p.drawText(QRectF(x - 60, y - 16, 120, 32), Qt.AlignmentFlag.AlignCenter, texte)
+                p.setOpacity(1)
+                p.setPen(Qt.PenStyle.NoPen)
+                fp.setBold(False)
+            elif sorte == "bravo":
+                fp.setPixelSize(15)
+                fp.setBold(True)
+                p.setFont(fp)
+                p.setPen(QColor(255, 255, 255, int(255 * (1 - u))))
+                p.drawText(QRectF(r.left(), r.top() - 10 - u * 26, r.width(), 22), Qt.AlignmentFlag.AlignCenter, texte)
+                p.setPen(Qt.PenStyle.NoPen)
+                fp.setBold(False)
+        # Viki
+        vxp = self.vx * w
+        sol = h * 0.99
+        if self.avatar is not None and not self.avatar.isNull():
+            ph = h * 0.4
+            pm = self.avatar.scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
+            marche = self.cible and not self.outil
+            saut = abs(math.sin(t * 9)) * 3 if marche else 0
+            if marche and self.cible[0] is not None:
+                but = (self._rects()[self.cible[0]].center().x() - self._rects()[self.cible[0]].width() * 0.62)
+                if but < vxp:
+                    from PyQt6.QtGui import QTransform
+                    pm = pm.transformed(QTransform().scale(-1, 1))
+            p.setBrush(QColor(0, 0, 0, 45))
+            p.drawEllipse(QPointF(vxp, sol - 3), pm.width() * 0.3, 5)
+            p.drawPixmap(int(vxp - pm.width() / 2), int(sol - ph - saut), pm)
+            if self.outil:
+                fp.setPixelSize(int(h * 0.08))
+                p.setFont(fp)
+                p.setPen(QColor("#000000"))
+                ox = vxp + pm.width() * 0.45
+                oy = sol - ph * 0.62 + math.sin(t * 8) * 4
+                p.drawText(QRectF(ox - 30, oy - 30, 60, 60), Qt.AlignmentFlag.AlignCenter, self.outil)
+                if self.outil == "💧":
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(120, 190, 255, 200))
+                    for k in range(5):
+                        dy = ((t * 120 + k * 14) % 50)
+                        p.drawEllipse(QPointF(ox + 20 + k * 3, oy + 10 + dy), 2.2, 3.2)
+        # la bulle : ce que fera ton clic
+        if 0 <= self.survol < len(rects):
+            txt = self._action(self.survol)
+            r = rects[self.survol]
+            fp.setPixelSize(12)
+            fp.setBold(True)
+            p.setFont(fp)
+            lw = p.fontMetrics().horizontalAdvance(txt) + 22
+            bulle = QRectF(min(max(4, r.center().x() - lw / 2), w - lw - 4), r.top() - 30, lw, 24)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 50))
+            p.drawRoundedRect(bulle.translated(1, 3), 12, 12)
+            p.setBrush(QColor("#fffaf2"))
+            p.drawRoundedRect(bulle, 12, 12)
+            pointe = QPainterPath(QPointF(r.center().x() - 6, bulle.bottom()))
+            pointe.lineTo(QPointF(r.center().x() + 6, bulle.bottom()))
+            pointe.lineTo(QPointF(r.center().x(), bulle.bottom() + 7))
+            pointe.closeSubpath()
+            p.drawPath(pointe)
+            p.setPen(QColor("#3b2a22"))
+            p.drawText(bulle, Qt.AlignmentFlag.AlignCenter, txt)
+
+    def mouseMoveEvent(self, e):
+        i = self._ici(e.position())
+        if i != self.survol:
+            self.survol = i
+            self.setCursor(Qt.CursorShape.PointingHandCursor if i >= 0 else Qt.CursorShape.ArrowCursor)
+
+    def leaveEvent(self, _e):
+        self.survol = -1
+
+    def mousePressEvent(self, e):
+        i = self._ici(e.position())
+        if i < 0:
+            return
+        d = self.det.d["jardin"]
+        pl = d[i]
+        if self._intrus(pl):                                  # on chasse l'intrus d'abord
+            pl.pop("herbe", None)
+            pl.pop("escargot", None)
+            self.det._son("bon", 0.4)
+            self.effet("terre", i)
+            self.effet("bravo", i, "+1 🐚")
+            if self.cible and self.cible[0] == i:
+                self.cible = None
+            self.det._gagner(1)
+            self.det._save()
+            return
+        self.aide(i)
+        if not pl:
+            self.effet("terre", i)
+        elif self.det._pousse(pl) >= 1:
+            g = next((x for x in GRAINES if x[0] == pl["graine"]), GRAINES[0])
+            self.effet("panier", i, f"{g[2]} +{g[5]} 🐚")
+        elif not (pl.get("arrose") and time.time() - pl["arrose"] < 4 * 3600):
+            self.effet("eau", i)
+        self.det._parcelle(i)
 
 
 CSS = """
@@ -261,16 +1504,17 @@ class Detente(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(4, 4, 4, 4)
-        self.lac = Lac()
+        self.lac = Lac(self, self._image_viki())
         v.addWidget(self.lac, 1)
-        self.l_peche = QLabel(tr("Clique sur « Lancer » et attends que ça morde…"))
+        self.l_peche = QLabel(tr("Clique sur l'eau pour lancer ta ligne : plus c'est loin, plus les poissons sont rares !"))
         self.l_peche.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.l_peche.setWordWrap(True)
         v.addWidget(self.l_peche)
         self.b_peche = QPushButton(tr("🎣 Lancer la ligne"))
         self.b_peche.setObjectName("main")
         self.b_peche.setMinimumHeight(44)
-        self.b_peche.clicked.connect(self._peche_clic)
+        self.b_peche.pressed.connect(lambda: self.lac.appui(True))
+        self.b_peche.released.connect(lambda: self.lac.appui(False))
         v.addWidget(self.b_peche)
         h = QHBoxLayout()
         self.l_coll = QLabel()
@@ -280,71 +1524,146 @@ class Detente(QWidget):
         h.addWidget(b)
         v.addLayout(h)
         self._maj_coll()
-        self.attente = QTimer(self)
-        self.attente.setSingleShot(True)
-        self.attente.timeout.connect(self._ca_mord)
-        self.trop_tard = QTimer(self)
-        self.trop_tard.setSingleShot(True)
-        self.trop_tard.timeout.connect(self._rate)
+        self.viki_peche = QTimer(self)                     # 🎣 elle pêche aussi, à côté de toi
+        self.viki_peche.setSingleShot(True)
+        self.viki_peche.timeout.connect(self._viki_mord)
+        self.viki_peche.start(random.randint(5000, 9000))
+        self.viki_n = 0
         return w
 
+    def _image_viki(self):
+        from PyQt6.QtGui import QPixmap
+        try:
+            from pathlib import Path
+            pm = QPixmap(str(Path(self.comp.char_dir) / self.comp.char.get("image", "character.png")))
+            return pm if not pm.isNull() else None
+        except Exception:
+            return None
+
+    def _son(self, nom, volume=0.6):
+        f = getattr(self.comp, "son", None)
+        if f:
+            f(nom, volume)
+
+    def _live(self, evt):
+        f = getattr(self.comp, "game_live", None)
+        if f:
+            try:
+                f(evt, None)
+            except Exception:
+                pass
+
+    def _viki_mord(self):
+        if not self.isVisible() or self.tabs.currentIndex() != 0:
+            return self.viki_peche.start(4000)
+        self.lac.v_etat, self.lac.v_t0 = "mord", time.monotonic()
+        QTimer.singleShot(random.randint(700, 1300), self._viki_ferre)
+
+    def _viki_ferre(self):
+        if random.random() < 0.72:
+            (cle, nom, emoji, rare, _m, _t), taille = tirer_poisson()
+            self.lac.v_etat, self.lac.v_prise, self.lac.v_t0 = "prise", emoji, time.monotonic()
+            self.viki_n += 1
+            self._son("poisson", 0.3)
+            self._maj_coll()
+            self._live("peche_elle_rare" if rare == 3 else "peche_elle")
+        else:
+            self.lac.v_etat = "attente"
+            self._live("peche_ratee_elle")
+        QTimer.singleShot(1800, lambda: setattr(self.lac, "v_etat", "attente") if self.lac.v_etat == "prise" else None)
+        self.viki_peche.start(random.randint(7000, 15000))
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.tabs.currentIndex() == 0:
+            if not e.isAutoRepeat():
+                self.lac.appui(True)
+            return
+        super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e):
+        if e.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.tabs.currentIndex() == 0:
+            if not e.isAutoRepeat():
+                self.lac.appui(False)
+            return
+        super().keyReleaseEvent(e)
+
     def _peche_clic(self):
-        e = self.lac.etat
-        if e in ("attente", "prise"):
-            self.lac.etat = "lance"
-            self.lac.t0 = time.monotonic()
-            self.l_peche.setText(tr("Patience… Clique dès que le bouchon plonge !"))
-            self.b_peche.setText(tr("⚡ Ferrer !"))
-            self.attente.start(random.randint(2500, 9000))
-        elif e == "lance":                                 # trop tôt
-            self.attente.stop()
-            self.lac.etat = "attente"
-            self.l_peche.setText(tr("Oups, trop tôt ! Le poisson a eu peur. Relance quand tu veux."))
-            self.b_peche.setText(tr("🎣 Lancer la ligne"))
-        elif e == "mord":
-            self.trop_tard.stop()
-            self._prise()
+        """(ancien nom) Un appui bref : lancer ou ferrer."""
+        self.lac.appui(True)
+        self.lac.appui(False) if self.lac.etat != "combat" else None
+
+    def _bouton(self, texte, orange=False):
+        self.b_peche.setText(tr(texte))
+        self.b_peche.setStyleSheet("background:#e8833a; color:white; border:none; font-weight:800; font-size:13pt;"
+                                   if orange else "")
+
+    def _trop_tot(self):
+        self.l_peche.setText(tr("Pas encore… attends que le bouchon plonge !"))
+
+    def _jete(self, loin):
+        etoiles = "★" * (1 + int(loin * 2.2))
+        self.l_peche.setText(tr("Patience… Un poisson s'approche ? Ferre dès que le bouchon plonge !") + f"   {etoiles}")
+        self._bouton("⚡ Ferrer !")
 
     def _ca_mord(self):
-        self.lac.etat = "mord"
-        self.lac.t0 = time.monotonic()
-        self.l_peche.setText(tr("Ça mord ! Vite !"))
-        self.trop_tard.start(1300)
+        self._son("touche", 0.8)
+        self.l_peche.setText("<b style='font-size:15pt; color:#e8833a'>" + tr("Ça mord ! Vite !") + "</b>")
+        self._bouton("⚡ FERRE MAINTENANT !", True)
 
-    def _rate(self):
-        self.lac.etat = "attente"
-        self.l_peche.setText(tr("Il s'est échappé… Pas grave, il y en a plein d'autres !"))
-        self.b_peche.setText(tr("🎣 Lancer la ligne"))
+    def _ferre(self):
+        self._son("plouf", 0.4)
+        self.l_peche.setText(tr("Il est ferré ! Maintiens le bouton (ou Espace) pour le ramener… "
+                                "et relâche quand le fil devient rouge !"))
+        self._bouton("🎣 Maintiens pour remonter", True)
 
-    def _prise(self):
-        (cle, nom, emoji, rare, _m, _t), taille = tirer_poisson()
+    def _rate(self, pourquoi="tard"):
+        self.l_peche.setText(tr({"tard": "Il s'est échappé… Pas grave, il y en a plein d'autres !",
+                                 "casse": "Oups, le fil a cassé : il tirait trop fort ! Relâche un peu la prochaine fois.",
+                                 "mou": "Le fil était trop mou, il s'est sauvé… Garde-le bien tendu !"}[pourquoi]))
+        self._bouton("🎣 Lancer la ligne")
+        self._son("faux", 0.3)
+
+    def _prise(self, poisson=None, taille=None):
+        self._bouton("🎣 Relancer")
+        self._son("poisson", 0.7)
+        if poisson is None:
+            poisson, taille = tirer_poisson()
+        (cle, nom, emoji, rare, _m, _t) = poisson
         col = self.d["collection"]
         e = col.setdefault(cle, {"n": 0, "max": 0})
         nouveau = e["n"] == 0
+        record = not nouveau and taille > e["max"]
         e["n"] += 1
         e["max"] = max(e["max"], taille)
         self.d["jour"]["poissons"] += 1
-        self.lac.etat = "prise"
+        if hasattr(self.comp, "stat"):
+            self.comp.stat("poissons")
         self.lac.prise = emoji
-        self.lac.t0 = time.monotonic()
-        gain = VALEUR[rare]
+        self.lac.carte = (emoji, nom, taille, rare, nouveau, record, time.monotonic() + 0.9)
+        gain = VALEUR[rare] + (2 if record else 0)
         txt = f"{emoji} {tr(nom)} — {str(taille).replace('.', ',')} cm   ·   +{gain} 🐚"
         if cle == "bouteille":
             txt += "\n💌 « " + tr(random.choice(MESSAGES)) + " »"
-        if nouveau:
-            txt += "\n✨ " + tr("Nouveau dans ta collection !")
         self.l_peche.setText(txt)
-        self.b_peche.setText(tr("🎣 Relancer"))
         self._gagner(gain)
         self._maj_coll()
+        if (rare >= 2 and nouveau) or rare == 3 or record:        # 📸 une belle prise pour l'album
+            f = getattr(self.comp, "souvenir", None)
+            if f:
+                QTimer.singleShot(1500, lambda: f(f"{tr(nom)} de {str(taille).replace('.', ',')} cm à la pêche"
+                                                  + (" (record !)" if record else ""), self.lac, emoji))
         if rare == 3:
             self.dire("Waouh, une prise légendaire ! Je n'en reviens pas !")
         elif nouveau and random.random() < 0.5:
             self.dire("Oh, je n'avais jamais vu celui-là !")
+        else:
+            self._live("peche_toi")
 
     def _maj_coll(self):
         n = sum(1 for p in POISSONS if self.d["collection"].get(p[0], {}).get("n"))
-        self.l_coll.setText(tr("Collection :") + f" {n} / {len(POISSONS)}")
+        self.l_coll.setText(tr("Collection :") + f" {n} / {len(POISSONS)}"
+                            + (f"   ·   {self.comp.char.get('name', 'Viki')} : {getattr(self, 'viki_n', 0)} 🐟"
+                               if getattr(self, "viki_n", 0) else ""))
 
     def _collection(self):
         w = QWidget(self, Qt.WindowType.Window)
@@ -374,26 +1693,14 @@ class Detente(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(4, 4, 4, 4)
-        info = QLabel(tr("Plante, arrose, récolte. Ça pousse en vrai, même quand je suis fermée ! "
-                         "Arrosé, ça pousse deux fois plus vite."))
+        info = QLabel(tr("Elle jardine avec toi : clique sur une parcelle pour planter, arroser ou récolter. Ça pousse "
+                         "en vrai, même quand je suis fermée ! Arrosé, ça pousse deux fois plus vite."))
         info.setWordWrap(True)
         info.setStyleSheet("color:#7a6a58;")
         v.addWidget(info)
-        g = QGridLayout()
-        g.setSpacing(10)
+        self.scene_jardin = JardinScene(self, self._image_viki())
+        v.addWidget(self.scene_jardin, 1)
         self.parcelles = []
-        for i in range(PARCELLES):
-            b = QToolButton()
-            b.setObjectName("parcelle")
-            b.setMinimumSize(170, 120)
-            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            f = b.font()
-            f.setPointSize(f.pointSize() + 1)
-            b.setFont(f)
-            b.clicked.connect(lambda _=False, k=i: self._parcelle(k))
-            g.addWidget(b, i // 3, i % 3)
-            self.parcelles.append(b)
-        v.addLayout(g)
         v.addWidget(QLabel(tr("Mes graines (clique pour en acheter) :")))
         self.g_graines = QGridLayout()
         self.b_graines = {}
@@ -405,7 +1712,6 @@ class Detente(QWidget):
             self.b_graines[cle] = b
         v.addLayout(self.g_graines)
         self.graine_choisie = "salade"
-        v.addStretch(1)
         self._maj_jardin()
         return w
 
@@ -424,20 +1730,8 @@ class Detente(QWidget):
         j = self.d["jardin"]
         while len(j) < PARCELLES:
             j.append(None)
-        for i, b in enumerate(self.parcelles):
-            pl = j[i]
-            if not pl:
-                b.setText(tr("🟫 Parcelle vide") + "\n" + tr("Clique pour planter"))
-                continue
-            g = next((x for x in GRAINES if x[0] == pl["graine"]), GRAINES[0])
-            f = self._pousse(pl)
-            if f >= 1:
-                b.setText(f"{g[2]} {g[2]} {g[2]}\n" + tr(g[1]) + "\n" + tr("Prêt ! Clique pour récolter"))
-            else:
-                reste = int((1 - f) * g[3])
-                stade = "🌱" if f < 0.5 else "🌿"
-                eau = "💧" if pl.get("arrose") and time.time() - pl["arrose"] < 4 * 3600 else tr("(à arroser)")
-                b.setText(f"{stade} {tr(g[1])}\n{int(f * 100)} %  ·  {reste // 60} h {reste % 60:02d}\n{eau}")
+        if hasattr(self, "scene_jardin"):
+            self.scene_jardin.update()
         for cle, nom, emoji, _m, prix, _g in GRAINES:
             n = int(self.d["graines"].get(cle, 0))
             b = self.b_graines[cle]
@@ -467,21 +1761,34 @@ class Detente(QWidget):
                 return self.dire("Tu n'as plus de graines : achète-en avec tes coquillages !")
             self.d["graines"][cle] -= 1
             self.d["jardin"][i] = {"graine": cle, "t": time.time(), "arrose": 0}
+            self._son("plante")
         elif self._pousse(pl) >= 1:
-            g = next((x for x in GRAINES if x[0] == pl["graine"]), GRAINES[0])
-            self.d["jardin"][i] = None
-            self.d["jour"]["recoltes"] += 1
-            self.d.setdefault("recoltes", {})[g[0]] = self.d.get("recoltes", {}).get(g[0], 0) + 1
-            self._gagner(g[5])
-            if random.random() < 0.4:
-                self.dire("Miam, quelle belle récolte !")
+            self._son("recolte")
+            self._recolter(i)
         elif not (pl.get("arrose") and time.time() - pl["arrose"] < 4 * 3600):
             pl["arrose"] = time.time()
+            self._son("arrose", 0.5)
             if random.random() < 0.3:
                 self.dire("Hop, un peu d'eau ! Ça va pousser plus vite. 💧")
         self._save()
         self._maj_jardin()
         self._maj_haut()
+
+    def _recolter(self, i, par_elle=False):
+        pl = self.d["jardin"][i]
+        g = next((x for x in GRAINES if x[0] == pl["graine"]), GRAINES[0])
+        self.d["jardin"][i] = None
+        self.d["jour"]["recoltes"] += 1
+        if hasattr(self.comp, "stat"):
+            self.comp.stat("recoltes")
+        self.d.setdefault("recoltes", {})[g[0]] = self.d.get("recoltes", {}).get(g[0], 0) + 1
+        if self.d["recoltes"][g[0]] == 1 and not par_elle and hasattr(self, "scene_jardin"):   # 📸 la toute première
+            f = getattr(self.comp, "souvenir", None)
+            if f:
+                QTimer.singleShot(700, lambda: f(f"Première récolte : {tr(g[1])} !", self.scene_jardin, g[2]))
+        self._gagner(g[5])
+        if not par_elle and random.random() < 0.4:
+            self.dire("Miam, quelle belle récolte !")
 
     # ---------- dessin du jour
     def _onglet_dessin(self):
@@ -577,6 +1884,8 @@ class Detente(QWidget):
             self.galerie.addWidget(lab, i // 3, i % 3)
 
     def ouvrir(self, onglet=None):
+        if isinstance(onglet, str):
+            onglet = {"peche": 0, "jardin": 1, "dessin": 2}.get(onglet)
         if onglet is not None:
             self.tabs.setCurrentIndex(onglet)
         self._maj_haut()
