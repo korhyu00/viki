@@ -1068,10 +1068,71 @@ class SettingsWindow(QWidget):
                      "si tu as gagné.", "mode_jeu", default=True)
         self._switch(card, "Mes mails le matin", "Le matin, elle te dit qui t'a écrit et tu choisis ce qu'elle lit "
                      "(si ta boîte mail est connectée).", "mails_matin", default=True)
-        self._switch(card, "Guirlande de Noël en haut de l'écran", "En décembre : elle s'allume quelques minutes par jour, puis s'en va (dis « mets la guirlande » pour la revoir).",
+        self._switch(card, "Guirlande de Noël en haut de l'écran", "En décembre : elle s'allume une minute par jour, puis s'en va (dis « mets la guirlande » pour la revoir).",
                      "guirlande", default=True)
         self._switch(card, "Citrouille d'Halloween", "« Bonbon ou un sort ? » en bas de l'écran, fin octobre.",
                      "citrouille", default=True)
+        if getattr(self.C, "regard", None):
+            card = self._card("👀 Ce que tu regardes et tes jeux")
+            self._switch(card, "Elle commente ce que tu regardes", "Une vidéo YouTube, une page : elle comprend de quoi "
+                         "ça parle (par le titre) et fait de temps en temps un petit commentaire (en bulle pendant les "
+                         "vidéos). Jamais sur les pages privées (banque, mails, messages…). Le titre reste sur ton PC.",
+                         "commente_ecran", default=True)
+            self._row(card, "Pendant un jeu", "Dis « reste avec moi » : elle reste là et tient une manette. Tu galères ? "
+                      "« aide-moi, je suis bloqué au boss » : elle regarde où tu en es et te dit quoi faire.", QLabel(""))
+        if getattr(self.C, "connexion", None):
+            card = self._card("🌐 Connexion internet")
+            self._switch(card, "Elle surveille ta connexion", "Quand internet coupe, elle trouve où ça bloque (Wi-Fi, "
+                         "box, fournisseur, DNS) et propose de réparer. Pour ça, elle fait chaque minute une toute petite "
+                         "connexion vers 1.1.1.1, sans rien envoyer.", "connexion_surveille", default=True)
+            self._buttons(card, self._button("🩺 Tester ma connexion", lambda: self.comp.check_connexion(True)))
+            if getattr(self.C, "debit", None):
+                self._switch(card, "Un test de débit par jour", "Elle mesure ton débit une fois par jour (environ 30 Mo, "
+                             "serveurs de test de Cloudflare) et te prévient si ta box est bridée, avec la cause et une "
+                             "réparation à essayer.", "debit_quotidien", default=True)
+                ab = QSpinBox()
+                ab.setRange(0, 10000)
+                ab.setSuffix(" Mb/s")
+                ab.setSpecialValueText("je ne sais pas")
+                ab.setValue(int(self.cfg.get("debit_abonnement", 0) or 0))
+                ab.valueChanged.connect(lambda v: self._set("debit_abonnement", v))
+                self._row(card, "Ton abonnement", "Le débit promis par ton fournisseur (sinon elle apprend ton débit "
+                          "habituel).", ab)
+                self._buttons(card, self._button("📶 Tester mon débit", lambda: self.comp.test_debit(True)),
+                              self._button("📈 Historique", self.comp.historique_debit))
+            if getattr(self.C, "docteur", None):
+                self._switch(card, "Boîte noire", "Elle note l'état du PC en continu (toutes les 5 s en jeu, 15 s sinon : "
+                             "températures, mémoire, programme ouvert). Si le PC plante, quoi que tu fasses, elle te "
+                             "montre au redémarrage ce qui s'est passé juste avant.", "boite_noire",
+                             on_change=lambda v: self.comp._boite_tick(), default=True)
+                self._switch(card, "Elle gère le PC toute seule", "Si ça chauffe trop, elle passe en mode d'énergie "
+                             "équilibré (et le remet après) ; si la mémoire est pleine, elle libère ses modèles d'IA ; si un "
+                             "programme bloque le processeur, elle baisse sa priorité. Jamais rien de fermé, tout est noté "
+                             "dans le docteur du PC.", "gestion_auto", default=True)
+                self._buttons(card, self._button("🩺 Docteur du PC", self.comp.open_docteur))
+            self._switch(card, "Ses petites occupations", "Quand elle s'ennuie, elle boit un verre d'eau, grignote un "
+                         "biscuit, fait un peu de sport ou lit un livre.", "petites_occupations", default=True)
+        if getattr(self.C, "copine", None):
+            card = self._card("💞 Mode copine")
+            self._switch(card, "Mode copine", "Une option, rien que si tu le veux : elle devient plus tendre, t'appelle "
+                         "par un petit nom, fête vos anniversaires et passe des moments avec toi. Toujours mignonne, "
+                         "jamais jalouse.", "mode_copine",
+                         on_change=lambda v: self.comp.set_mode_copine(v), default=False)
+            self._switch(card, "On mange ensemble", "À midi et le soir, elle te propose de manger avec toi (son bol de "
+                         "ramen à la main).", "copine_repas", default=True)
+            self._switch(card, "Mots doux", "Un petit mot tendre de temps en temps (deux par jour au plus).",
+                         "copine_mots", default=True)
+            self._switch(card, "Elle réagit au film", "Pendant un film, toutes les dix minutes, elle regarde l'image et "
+                         "chuchote une petite réaction. Seulement avec une IA locale qui voit les images : rien ne sort "
+                         "de ton PC.", "copine_regarde", default=False)
+            sn = QLineEdit(self.cfg.get("copine_surnom", ""))
+            sn.setPlaceholderText("mon cœur, mon chou…")
+            sn.setMaximumWidth(240)
+            sn.editingFinished.connect(lambda: self._set("copine_surnom", sn.text().strip()))
+            self._row(card, "Ton petit nom", "Comment elle t'appelle (vide : elle varie).", sn)
+            self._row(card, "Ce que tu peux lui dire", "« on mange », « on regarde un film », « on prend un thé », "
+                      "« fais-moi un câlin », « regarde ça », « le film est fini ». Ça marche aussi sans le mode copine.",
+                      QLabel(""))
         self._end()
 
     def _birthday(self, ed):

@@ -280,6 +280,34 @@ try:
 except Exception:
     saisons = None
 try:
+    import connexion                    # 🌐 repérer une coupure internet, trouver où ça bloque, proposer de réparer
+except Exception:
+    connexion = None
+try:
+    import regard                       # 👀 ce que tu regardes (commentaires), l'aide quand tu galères en jeu
+except Exception:
+    regard = None
+try:
+    import ortho                        # ✏️ la fenêtre orthographe et « un mot » à côté d'elle
+except Exception:
+    ortho = None
+try:
+    import debit                        # 📶 un test de débit par jour, la cause quand c'est bridé, une réparation
+except Exception:
+    debit = None
+try:
+    import docteur                      # 🩺 pourquoi le PC plante : jauges, erreurs, boîte noire, réparations
+except Exception:
+    docteur = None
+try:
+    import sessions                     # 📅 chaque ouverture / fermeture / plantage, pour s'en souvenir
+except Exception:
+    sessions = None
+try:
+    import copine                       # 💞 le mode copine (option) et les moments à deux : repas, film, thé…
+except Exception:
+    copine = None
+try:
     import karaoke                      # 🎤 des mélodies inventées et tes paroles
 except Exception:
     karaoke = None
@@ -462,6 +490,10 @@ if lecture:
     lecture.STATE_FILE = BASE_CONFIG_DIR / "lecture.json"
 if vie:
     vie.STATE_FILE = BASE_CONFIG_DIR / "vie.json"
+if debit:
+    debit.FICHIER = BASE_CONFIG_DIR / "debit.json"
+if docteur:
+    docteur.BOITE = BASE_CONFIG_DIR / "boite_noire.jsonl"
 if plus:
     plus.STATE_FILE = BASE_CONFIG_DIR / "plus.json"
 if media:
@@ -497,6 +529,18 @@ if apprentissage:
     apprentissage.STATE_FILE = CONFIG_DIR / "apprentissage.json"     # chaque personnage apprend de son côté
 
 DEFAULT_CONFIG = {
+    "connexion_surveille": True,
+    "boite_noire": True,           # 📼 l'état du PC noté en continu (5 s en jeu, 15 s sinon) pour comprendre un plantage
+    "gestion_auto": True,          # 🤖 elle gère toute seule : chaleur, mémoire, programme bloqué (sans rien fermer)
+    "debit_quotidien": True,       # 📶 un test de débit par jour (≈ 30 Mo)
+    "debit_abonnement": 0,         # ton débit d'abonnement en Mb/s (0 : elle l'apprend)
+    "petites_occupations": True,   # 🧃 elle boit, grignote, fait du sport, lit… quand elle s'ennuie
+    "commente_ecran": True,        # 👀 un petit commentaire sur la vidéo / la page que tu regardes (rare)   # 🌐 elle repère quand internet coupe et propose de réparer
+    "mode_copine": False,          # 💞 option : plus tendre, rituels, moments à deux (jamais activé tout seul)
+    "copine_repas": True,          # elle propose de manger ensemble (mode copine)
+    "copine_mots": True,           # un mot doux de temps en temps (mode copine)
+    "copine_regarde": False,       # pendant un film, elle réagit à l'image (IA locale qui voit, sur ton PC)
+    "copine_depuis": "",
     "character_dir": str(ASSETS_DIR),
     "pos": None,
     "scale": None,
@@ -2186,7 +2230,7 @@ def _son_clic_path():
     except Exception:
         return None
 MUETS_TYPES = [   # 🔕 ce qu'elle peut te dire d'elle-même (clé, libellé)
-    ("disque", "Disque presque plein"), ("chaleur", "Carte graphique ou processeur trop chauds"),
+    ("disque", "Disque presque plein"), ("debit", "Le débit bridé"), ("regard", "Ses commentaires sur ce que je regarde"), ("connexion", "Les coupures de connexion"), ("chaleur", "Carte graphique ou processeur trop chauds"),
     ("services", "Services du système en panne"), ("majs", "Mises à jour disponibles"),
     ("mails", "Nouveaux mails"), ("notifs", "Les notifications du bureau"),
     ("telechargements", "Les téléchargements qui arrivent"), ("presse", "Ce que je copie (erreur, adresse, langue)"),
@@ -5700,6 +5744,8 @@ class Companion(QWidget):
             self._fun_timer.start(60_000)
             QTimer.singleShot(8000, self._fun_tick)
         QTimer.singleShot(90000, self._tidy_memory)        # elle range sa mémoire (une fois par semaine)
+        QTimer.singleShot(75000, self._docteur_au_demarrage)   # 🩺 un plantage la dernière fois ?
+        QTimer.singleShot(80000, lambda: self._boite_tick())    # 📼 la boîte noire tourne dès le départ
         QTimer.singleShot(25000, self._propose_voice)       # pas de vraie voix ? on propose de la télécharger (1 fois)
         self._nat_idle_timer = QTimer(self)
         self._nat_idle_timer.timeout.connect(self._natural_idle_check)
@@ -5802,6 +5848,13 @@ class Companion(QWidget):
         self.idle_timer.start(30_000)
 
         threading.Thread(target=self._check_ollama, daemon=True).start()
+        self._sess_avant, self._sess_fin = (sessions.demarrer(self.cfg) if sessions and not GUEST else (None, None))
+        if sessions and not GUEST:
+            save_config(self.cfg)
+            try:
+                QApplication.instance().aboutToQuit.connect(self._sessions_fermer)
+            except Exception:
+                pass
         QTimer.singleShot(1500, self._hello)
         if mods and not GUEST:
             QTimer.singleShot(2500, self._mods_code_demarrer)
@@ -6063,7 +6116,7 @@ class Companion(QWidget):
             self._spawn("etoile", 3)
             self.say_from("anniversaire")
         else:
-            self.say_from(greeting_key())
+            self._accueil_session()
         QTimer.singleShot(4000, self._check_reminders)     # rappels manqués pendant l'absence
         if self.cfg.get("ghost"):                           # sinon on ne sait plus comment la rendre normale
             QTimer.singleShot(7000, lambda: self.say("Je suis en mode fantôme (transparente). Pour me rendre normale : "
@@ -7493,6 +7546,7 @@ class Companion(QWidget):
                   or abs(self.hair[1]) > 0.15 or abs(self.hair[3]) > 0.15
                   or abs(self.gaze.x() - getattr(self, "_last_gx", 0)) > 0.03
                   or (self.music_playing and self.cfg.get("music_dance", True))
+                  or bool(self.__dict__.get("activite"))
                   or (self.lieu_obj is not None and (self.lieu_obj.ball["y"] > 0 or abs(self.lieu_obj.ball["vu"]) > 0.02)))
         self._last_gx = self.gaze.x()
         self._adapt(now)
@@ -7670,6 +7724,11 @@ class Companion(QWidget):
                 sy -= 0.07 * k
                 hop += 0.05 * self.ch * k
 
+        act_ = self.__dict__.get("activite")
+        if act_ and act_["type"] == "sport" and not self.cfg.get("a11y_mouvement"):   # 💪 elle sautille en rythme
+            k_ = abs(math.sin((now - act_["debut_m"]) * math.pi / 1.7))
+            hop -= 5 * k_
+            sy -= 0.015 * k_
         base_x, base_y = self.char_cx, BUBBLE_AREA + self.ch
         if self.scene:
             frame = QPainterPath()
@@ -7737,7 +7796,9 @@ class Companion(QWidget):
             elif not talking and now < self.surprise_until:
                 self._draw_mouth(p, 0.6, round_o=True)
             else:
-                self._draw_mouth(p, self._mouth_open(now))
+                act = self.__dict__.get("activite")
+                bo = copine.bouche_ouverte(act, now - act["debut_m"]) if act and copine and not talking else 0.0
+                self._draw_mouth(p, max(bo, self._mouth_open(now)))
         if self.fete and self.cfg.get("fetes", True) and not (self.char.get("kawaii") and self.fete in
                                                               ("noel", "halloween") and self.outfit):
             e = self.char["eyes"]
@@ -7748,6 +7809,18 @@ class Companion(QWidget):
             self.pet.draw(p, now)
 
         self._draw_objects(p, front=True)
+        act = self.__dict__.get("activite")
+        if act and act.get("auto") and act.get("fin_m") and now > act["fin_m"]:
+            self.activite = act = None                       # fin d'une petite occupation
+            self._update_mask()
+        if act and copine:
+            try:
+                bo, u = self._mouth_point(), self.eye_dist * self.scale
+                devant = QPointF(bo.x() + u * 0.35, bo.y() + u * 2.6)     # tenu devant elle, à hauteur de poitrine
+                copine.dessiner(p, act, devant, bo, u * 1.45, now - act["debut_m"], now)
+            except Exception:
+                log_error("activité")
+                self.activite = None
         if self.scene:
             p.save()
             p.setClipPath(frame)
@@ -7765,6 +7838,13 @@ class Companion(QWidget):
         elif self.bubble_text:
             self._draw_bubble(p)
         p.end()
+
+    def _mouth_point(self):
+        m = self.char.get("mouth") or {}
+        if "x" in m:
+            return QPointF(self.char_cx - self.cw / 2 + m["x"] * self.scale, BUBBLE_AREA + m["y"] * self.scale)
+        h = self._head_point()
+        return QPointF(h.x(), h.y() + self.eye_dist * self.scale * 0.8)
 
     def _head_point(self):
         e = self.char["eyes"]
@@ -8141,7 +8221,7 @@ class Companion(QWidget):
         self._update_mask()
         if getattr(self, "reader_active", False):  # elle lit un livre : on ne coupe pas sa lecture
             return
-        if self.is_muted():                      # muet : la bulle seulement, pas de son
+        if self.is_muted() or self.__dict__.pop("_bulle_seule", False):   # muet / chuchoté : la bulle seulement
             self.lip_env, dur = fake_envelope(text)
             self.lip_start = time.monotonic()
             return
@@ -10602,6 +10682,24 @@ class Companion(QWidget):
             return True
         if genre and not _traduit and self._genre_command(text):
             return True
+        if ortho and self._ortho_command(text):
+            return True
+        if regard and self._regard_command(text):
+            return True
+        if sessions and re.search(r"combien de fois (je t'?ai|tu as ete|on s'?est) (ouvert|lance|vu)|mes sessions|"
+                                  r"historique des plantages|quand (est-ce que )?(ca|le pc|mon pc) a plante|"
+                                  r"combien de (plantages|fois (ca|le pc|mon pc) a plante)", _sans_accents(text.lower())):
+            QTimer.singleShot(0, self.resume_sessions)
+            return True
+        if docteur and docteur.commande(_sans_accents(text.lower())):
+            QTimer.singleShot(0, self.open_docteur)
+            return True
+        if debit and self._debit_command(text):
+            return True
+        if connexion and self._connexion_command(text):
+            return True
+        if copine and self._copine_command(text):
+            return True
         if not _traduit and self._ensemble_command(text):
             return True
         if astuces and not _traduit:
@@ -11370,6 +11468,7 @@ class Companion(QWidget):
                   + self._journal_context()
                   + self._brain_context()
                   + self._friendship_context()
+                  + (copine.contexte_ia(self.cfg, self.genre_perso() == "m") if copine else "")
                   + self._tools_context()
                   + (self.learn.prompt_block() if getattr(self, "learn", None) else "")
                   + (devplus.DUCK if devplus and time.monotonic() < getattr(self, "duck_until", 0) else "")
@@ -12212,6 +12311,8 @@ class Companion(QWidget):
                 morceaux.append(f"Ta dernière sauvegarde date de {jours} jours.")
             lang = self.cfg.get("langue", "fr")
             self.say(" ".join((i18n.tr_to(x, lang) or x) if i18n else x for x in morceaux))
+            if docteur:                                   # 🩺 les graphiques, les erreurs, l'entretien
+                return QTimer.singleShot(1500, lambda: self.open_docteur(muet=True))
             acts = [("🔎 Ce qui consomme", self.why_slow), ("🧹 Faire le ménage", self.smart_clean),
                     ("💾 Sauvegarder", lambda: self.open_backup(start=True)),
                     ("🛡️ Vérifier la sécurité", lambda: self._local_command("vérifie la sécurité de mon pc")),
@@ -15101,7 +15202,8 @@ class Companion(QWidget):
         """Avant un message spontané : True si elle peut le dire (et retient lequel, pour « ne me dis plus ça »)."""
         if self.muet(cle) or self.__dict__.get("_reunion"):    # 📞 en appel : rien de spontané
             return False
-        if self.__dict__.get("_jeu_pc") and self.cfg.get("mode_jeu", True):   # 🎮 un jeu Steam : discrète
+        if self.__dict__.get("_jeu_pc") and self.cfg.get("mode_jeu", True) \
+                and not self.__dict__.get("_jeu_compagnie"):                  # 🎮 un jeu Steam : discrète
             return False
         self._auto_attente = (cle, time.monotonic())      # retenu seulement si elle parle juste après
         return True
@@ -20343,6 +20445,8 @@ class Companion(QWidget):
         if act == "lire":
             self.read_aloud(text[:6000])
             return
+        if act == "corriger" and ortho:                  # ✏️ la fenêtre orthographe, à côté d'elle
+            return self.ouvrir_ortho(0, text[:6000])
         if not self.ollama_ok:
             self.say("Pour résumer, traduire ou corriger, il me faut un modèle de discussion (Ollama).")
             return
@@ -21008,6 +21112,798 @@ class Companion(QWidget):
             log_error(attr)
         return w
 
+    # =========================================================== ✏️ la fenêtre orthographe
+    def _ortho_command(self, text):
+        brut = text.strip().rstrip(" !?.")
+        r = ortho.commande(_sans_accents(brut.lower()), brut)
+        if not r:
+            return False
+        kind, val = r
+        if kind == "corriger" and not val:
+            cb = (QApplication.clipboard().text() or "").strip()
+            val = cb if cb and len(cb) < 6000 and not re.match(r"^(https?://|/|[A-Z]:\\)", cb) else ""
+        QTimer.singleShot(0, lambda: self.ouvrir_ortho(1 if kind == "mot" else 0, val if kind == "corriger" else "",
+                                                        val if kind == "mot" else ""))
+        return True
+
+    def ouvrir_ortho(self, onglet=0, texte="", mot=""):
+        if not ortho:
+            return
+        w = self.__dict__.get("ortho_win")
+        if w is None:
+            w = self.ortho_win = ortho.OrthoFenetre(self)
+        w.montrer(onglet, texte, mot)
+        if not texte and not mot:
+            self.say("Écris ton texte, je le corrige à côté de moi !" if onglet == 0 else "Quel mot tu cherches ?")
+
+    # =========================================================== 👀 ce que tu regardes, 🎮 l'aide en jeu
+    def _jeu_en_cours(self):
+        cat = self.brain.cat if getattr(self, "brain", None) else ""
+        return bool(self.__dict__.get("_jeu_pc")) or cat == "jeu"
+
+    def _regard_command(self, text):
+        t = _sans_accents(text.lower().strip().rstrip(" !?."))
+        mono = time.monotonic()
+        recent = self._jeu_en_cours() or mono - self.__dict__.get("_jeu_vu_m", -1e9) < 15 * 60
+        c = regard.compagnie(t)
+        if c == "on":
+            self._jeu_compagnie = True
+            if copine:
+                self.start_activite("jeu", silencieux=True)
+            self.happy_until = mono + 2
+            self.say(random.choice(regard.COMPAGNIE_ON))
+            return True
+        if c == "off" and recent:
+            self._jeu_compagnie = False
+            if (self.__dict__.get("activite") or {}).get("type") == "jeu":
+                self.stop_activite(silencieux=True)
+            self.say(random.choice(regard.COMPAGNIE_OFF))
+            return True
+        q = regard.demande_aide_jeu(t)
+        if q and (self._jeu_en_cours() or re.search(r"\b(jeu|niveau|boss|quete|mission|donjon|enigme|soluce)\b", t)):
+            QTimer.singleShot(0, lambda: self.aide_jeu(text.strip()))
+            return True
+        if re.search(r"^(encourage[- ]moi|motive[- ]moi)$", t) and recent:
+            self.happy_until = mono + 2
+            self.say(random.choice(regard.ENCOURAGE))
+            return True
+        return False
+
+    def aide_jeu(self, question):
+        """🎮 Tu galères : elle regarde (IA locale qui voit, si tu en as une), puis te dit quoi faire."""
+        jeu = self.__dict__.get("_jeu_nom", "")
+        if not jeu and not re.search(r"\b(dans|sur|a) [A-Z0-9]", question):
+            if not self._jeu_en_cours():
+                return self.say(regard.AIDE_SANS_JEU)
+        langue = self._langue_nom() if copine else "français"
+        self.say("Je regarde où tu en es…")
+
+        def travail():
+            vm = [] if self.ia_remote() else self.vision_models()
+            img_b64 = ""
+            if vm and pratique:
+                chemin = pratique.screenshot()
+                img = QImage(chemin) if chemin else QImage()
+                try:
+                    os.unlink(chemin) if chemin and "viki_ecran" in chemin else None
+                except Exception:
+                    pass
+                if not img.isNull():
+                    if img.width() > 1280:
+                        img = img.scaledToWidth(1280, Qt.TransformationMode.SmoothTransformation)
+                    buf = QBuffer()
+                    buf.open(QBuffer.OpenModeFlag.WriteOnly)
+                    img.save(buf, "JPG", 85)
+                    import base64
+                    img_b64 = base64.b64encode(bytes(buf.data())).decode()
+            prompt = regard.AIDE_JEU_PROMPT.format(jeu=jeu or "ce jeu", q=question, langue=langue,
+                                                   vue=regard.VUE_OK if img_b64 else "")
+            if img_b64:
+                body = {"model": self.cfg.get("manga_vision") if self.cfg.get("manga_vision") in vm else vm[0],
+                        "stream": False, "keep_alive": "5m", "options": {"temperature": 0.4},
+                        "messages": [{"role": "user", "content": prompt, "images": [img_b64]}]}
+                with self._ollama_open(body, 240) as r:
+                    txt = json.load(r)["message"]["content"]
+            elif self.ia_remote():
+                txt = ia_api.request(ia_api.conf_from(), [{"role": "user", "content": prompt}], timeout=120,
+                                     max_tokens=500)
+            else:
+                body = {"model": self.modele_discussion(), "stream": False, "keep_alive": "5m",
+                        "messages": [{"role": "user", "content": prompt}]}
+                with self._ollama_open(body, 240) as r:
+                    txt = json.load(r)["message"]["content"]
+            return re.sub(r"<think>.*?</think>", "", txt or "", flags=re.S).strip()
+
+        def fini(txt):
+            if not isinstance(txt, str):
+                txt = ""
+            if not txt:
+                self.say("Je n'arrive pas à réfléchir là-dessus (il me faut une IA : Réglages → Discussion). "
+                         "Je peux chercher une soluce sur internet si tu veux.")
+            else:
+                txt = re.sub(r"^\[\w+\]\s*", "", txt)
+                self._show_text("🎮 " + (jeu or "Aide"), txt)
+                self.say(txt[:700])
+            if self.cfg.get("web", True):
+                q = (jeu + " " if jeu else "") + re.sub(r"^(aide[- ]moi|aide moi)[ ,:]*", "", question, flags=re.I)
+                self.ask_yes(regard.SOLUCE, lambda q=q: self.web_lookup(q + " soluce"),
+                             delay=int((max(4.0, len(txt or "") * 0.065) + 2) * 1000) if txt else 0)
+        self._bg(travail, fini)
+
+    def _regard_tick(self):
+        """Chaque minute : jeu en cours (nom, présence) et, de temps en temps, un mot sur ce que tu regardes."""
+        if not regard or GUEST or not getattr(self, "brain", None):
+            return
+        mono = time.monotonic()
+        B = self.brain
+        self._boite_tick()
+        if self._jeu_en_cours():
+            self._jeu_vu_m = mono
+            jp = self.__dict__.get("_jeu_pc")
+            nom = jp[1] if jp else regard.titre_propre(B.title)[0]
+            if nom:
+                self._jeu_nom = nom
+            if self.__dict__.get("_jeu_compagnie") and copine and not self.__dict__.get("activite"):
+                self.start_activite("jeu", silencieux=True)
+            return
+        if self.__dict__.get("_jeu_compagnie") and mono - self.__dict__.get("_jeu_vu_m", mono) > 600:
+            self._jeu_compagnie = False                      # le jeu est fini depuis un moment
+        if not self.cfg.get("commente_ecran", True) or B.cat not in ("video", "web"):
+            self._regard_titre = None
+            return
+        t, site = regard.commentable(B.title)
+        if not t:
+            return
+        vu = self.__dict__.get("_regard_titre")
+        if not vu or vu[0] != t:                            # nouveau titre : on attend qu'il reste un peu
+            self._regard_titre = (t, mono, False)
+            return
+        if vu[2] or mono - vu[1] < 45:
+            return
+        ecart = 20 * 60 if B.cat == "video" else 45 * 60
+        if mono - self.__dict__.get("_regard_dit", -1e9) < ecart or random.random() > 0.5:
+            return
+        if self.fs_hidden or self.sleeping or self.bubble_text or self.concentree() \
+                or mono - self.last_interaction > 10 * 60 or not self.auto("regard"):
+            return
+        self._regard_titre = (t, vu[1], True)
+        self._regard_dit = mono
+        cat = B.cat
+        dire = (lambda x: self.chuchoter(x)) if cat == "video" and copine else self.say
+        if self.ia_remote() or not self.ollama_ok:          # le titre ne part pas sur internet tout seul
+            return dire(regard.modele(cat, t))
+        prompt = regard.COMMENT_PROMPT.format(nom=self.char.get("name", "Viki"),
+                                              verbe="regarde la vidéo" if cat == "video" else "lit la page",
+                                              titre=t, site=f" sur {site}" if site else "",
+                                              langue=self._langue_nom() if copine else "français")
+
+        def travail():
+            body = {"model": self.modele_discussion(), "stream": False, "keep_alive": "2m",
+                    "options": {"temperature": 0.9}, "messages": [{"role": "user", "content": prompt}]}
+            with self._ollama_open(body, 90) as r:
+                return re.sub(r"<think>.*?</think>", "", json.load(r)["message"]["content"] or "", flags=re.S).strip()
+
+        def fini(txt):
+            if not isinstance(txt, str) or not txt or "RIEN" in txt.upper()[:8]:
+                return
+            txt = re.sub(r"^\[\w+\]\s*", "", txt).strip().strip('"«» ')
+            if txt and not self.bubble_text:
+                dire(txt[:160])
+        self._bg(travail, fini)
+
+    # =========================================================== 📅 les sessions (ouvertures, plantages)
+    def _sessions_fermer(self):
+        if sessions and not GUEST and not self.__dict__.get("_sess_fermee"):
+            self._sess_fermee = True
+            sessions.fermer(self.cfg)
+            save_config(self.cfg)
+
+    def _accueil_session(self):
+        """Bonjour seulement la 1re fois de la journée ; après : « Re ! », et elle se souvient des plantages."""
+        if not sessions or GUEST:
+            return self.say_from(greeting_key())
+        cle, info = sessions.accueil(self.cfg, self._sess_avant, self._sess_fin)
+        if cle == "premier":
+            return self.say_from(greeting_key())
+        if cle == "re":
+            return self.say(random.choice(["Re !", "Déjà de retour ?", "Me revoilà !", "Coucou, re !"]))
+        if cle == "retour":
+            return self.say(random.choice([
+                "Te revoilà !", f"Re-bonjour ! C'est la {info['n']}e fois qu'on se voit aujourd'hui.",
+                "Contente de te revoir !"]) if info["n"] > 2 else random.choice(["Te revoilà !", "Re-coucou !"]))
+        if cle == "plantage_viki":
+            self.emotion = "triste"
+            return self.say(f"Désolée, je me suis arrêtée d'un coup vers {info['heure']}… Me revoilà !")
+        # le PC a planté
+        self.react = ("vertige", time.monotonic())
+        n = info["plantages"]
+        q = (f"Ouf, te revoilà… Ton PC a planté vers {info['heure']} (c'est la {n}e fois en 24 heures). "
+             "Je regarde pourquoi ? (oui / non)" if n > 1 else
+             f"Ouf, te revoilà… Ton PC a planté vers {info['heure']}. Je regarde pourquoi ? (oui / non)")
+        if docteur:
+            self.cfg["docteur_boot"] = int(docteur.demarrage_systeme())     # pas deux fois la même question
+            crash = docteur.plantage_enregistre()
+            self.ask_yes(q, lambda c=crash: self.open_docteur(c))
+        else:
+            self.say(q.split(" Je regarde")[0])
+
+    def resume_sessions(self):
+        if not sessions:
+            return
+        txt = sessions.resume(self.cfg)
+        self._show_text("📅 Aujourd'hui", txt)
+        n = len(sessions.du_jour(self.cfg))
+        p = len([s for s in sessions.plantages(self.cfg, 1) if s.get("comment") == "pc"])
+        self.say(f"Aujourd'hui, tu m'as ouverte {n} fois, et ton PC a planté {p} fois en 24 heures." if p
+                 else f"Aujourd'hui, tu m'as ouverte {n} fois.")
+
+    # =========================================================== 🩺 le docteur du PC
+    def open_docteur(self, crash=None, muet=False):
+        if not docteur:
+            return
+        w = self.__dict__.get("docteur_win")
+        if w is not None and crash is None:
+            try:
+                w.show()
+                w.raise_()
+                w.activateWindow()
+                return
+            except RuntimeError:
+                pass
+        w = self.docteur_win = docteur.DocteurFenetre(self, crash)
+        w.show()
+        if not muet:
+            self.say("Je t'ouvre le docteur du PC : en haut ce qui se passe en direct, en bas les erreurs que j'ai "
+                     "trouvées et comment les réparer.")
+
+    def _boite_tick(self):
+        """📼 La boîte noire tourne tout le temps (toutes les 5 s en jeu, 15 s sinon) : un plantage peut venir de
+        n'importe quoi, pas seulement d'un jeu."""
+        if not docteur or GUEST:
+            return
+        t = self.__dict__.get("_boite_timer")
+        if not self.cfg.get("boite_noire", True):
+            if t is not None and t.isActive():
+                t.stop()
+                docteur.boite_fin()
+            return
+        if t is None:
+            t = self._boite_timer = QTimer(self, timeout=self._boite_note)
+            docteur.boite_menage()
+        iv = 5000 if self._jeu_en_cours() else 15000
+        if not t.isActive() or t.interval() != iv:
+            t.start(iv)
+
+    def _boite_note(self):
+        if self.__dict__.get("_boite_occupe"):
+            return
+        self._boite_occupe = True
+        jeu = self.__dict__.get("_jeu_nom", "") if self._jeu_en_cours() else ""
+        appli = ""
+        B = getattr(self, "brain", None)
+        if B and not jeu:
+            appli = (docteur_titre(B.title) or B.app or "")[:60]
+        self._boite_n = self.__dict__.get("_boite_n", 0) + 1
+        if self._boite_n % 240 == 0:
+            docteur.boite_menage()
+
+        def go():
+            try:
+                m = docteur.mesure()
+                m["jeu"] = jeu
+                m["appli"] = appli
+                docteur.boite_noter(m)
+                self.bridge.bg_done.emit(self._gerer, m)
+            finally:
+                self._boite_occupe = False
+        threading.Thread(target=go, daemon=True).start()
+
+    def _gerer(self, m, procs=None):
+        """🤖 La gestion automatique : sans risque, réversible, et notée dans le docteur."""
+        if not docteur or not self.cfg.get("gestion_auto", True) or not isinstance(m, dict):
+            return
+        g = self.__dict__.get("gestion")
+        if g is None:
+            g = self.gestion = docteur.Gestion()
+        faits = [g.chaleur(m), g.memoire(m, self._liberer_memoire)]
+        if procs is not None:
+            pp = self.__dict__.get("_jeu_nom", "") or (self.brain.app if getattr(self, "brain", None) else "")
+            faits.append(g.gourmands(procs, pp or ""))
+        for f in faits:
+            if f:
+                log_info("gestion : " + f)
+                if not self.__dict__.get("_jeu_pc") and not self.fs_hidden and not self.bubble_text:
+                    self._bulle_seule = True
+                    self.say("🤖 " + f)
+
+    def _liberer_memoire(self):
+        """Ce qu'elle peut libérer d'elle-même : les modèles d'IA chargés en mémoire."""
+        libere = []
+        try:
+            with urllib.request.urlopen(OLLAMA_URL + "/api/ps", timeout=3) as r:
+                charges = [x.get("name") for x in json.load(r).get("models", [])]
+            for n in charges:
+                req = urllib.request.Request(OLLAMA_URL + "/api/generate", data=json.dumps(
+                    {"model": n, "keep_alive": 0}).encode(), headers={"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=10).read()
+                libere.append(n)
+        except Exception:
+            pass
+        if libere:
+            return i18n.tr("les modèles d'IA en mémoire ({})").format(", ".join(libere)) if i18n else \
+                "les modèles d'IA en mémoire (" + ", ".join(libere) + ")"
+        return ""
+
+    def _gestion_tick(self):
+        """Hors jeu, chaque minute : une mesure ; toutes les 2 minutes : les programmes bloqués."""
+        if not docteur or GUEST or not self.cfg.get("gestion_auto", True) or self.__dict__.get("_gest_occupe"):
+            return
+        if self.__dict__.get("_boite_timer") and self._boite_timer.isActive():
+            procs_seulement = True                         # la boîte noire mesure déjà
+        else:
+            procs_seulement = False
+        self._gest_occupe = True
+        self._gest_n = self.__dict__.get("_gest_n", 0) + 1
+        avec_procs = self._gest_n % 2 == 0
+
+        def go():
+            try:
+                m = {} if procs_seulement else docteur.mesure()
+                procs = None
+                if avec_procs and gestionpc and not IS_WIN:
+                    a, b = gestionpc.top_processes(0.8, 12)
+                    procs = list({x["nom"]: x for x in a + b}.values())
+                return m, procs
+            finally:
+                self._gest_occupe = False
+
+        def fini(r):
+            if isinstance(r, tuple):
+                m, procs = r
+                if m or procs is not None:
+                    self._gerer(m or {}, procs)
+        self._bg(go, fini)
+
+    def _docteur_au_demarrage(self):
+        """Après un plantage : elle propose de montrer ce qui s'est passé (une fois par démarrage)."""
+        if not docteur or GUEST:
+            return
+        bt = int(docteur.demarrage_systeme())
+        if self.cfg.get("docteur_boot") == bt:
+            return
+        self.cfg["docteur_boot"] = bt
+        save_config(self.cfg)
+
+        def chercher():
+            crash = docteur.plantage_enregistre()
+            if crash:
+                return ("boite", crash)
+            if not docteur.IS_WIN:
+                b = docteur.demarrages_brutaux(1)
+                if b:
+                    return ("journal", None)
+            return None
+
+        def fini(r):
+            if not r or isinstance(r, Exception):
+                return
+            kind, crash = r
+            if kind == "boite":
+                jeu = next((x.get("jeu") or x.get("appli") for x in reversed(crash) if x.get("jeu") or x.get("appli")), "")
+                q = (f"Ton PC s'est arrêté net la dernière fois, pendant « {jeu} ». J'ai noté ce qui s'est passé juste "
+                     "avant. Je te montre ? (oui / non)" if jeu else "Ton PC s'est arrêté net la dernière fois. J'ai noté "
+                     "ce qui s'est passé juste avant. Je te montre ? (oui / non)")
+                self.ask_yes(q, lambda c=crash: self.open_docteur(c))
+            else:
+                self.ask_yes("Ton PC ne s'est pas éteint normalement la dernière fois. Je regarde pourquoi ? (oui / non)",
+                             self.open_docteur)
+        self._bg(chercher, fini)
+
+    # =========================================================== 📶 le débit
+    def _phrases(self, *morceaux):
+        """Plusieurs phrases assemblées, chacune traduite dans la langue parlée."""
+        lg = self.cfg.get("langue", "fr")
+        out = []
+        for m in morceaux:
+            if m:
+                out.append((i18n.tr_to(m, lg) or m) if i18n else m)
+        return " ".join(out)
+
+    def _debit_command(self, text):
+        k = debit.commande(_sans_accents(text.lower().strip().rstrip(" !?.")))
+        if not k:
+            return False
+        if k == "historique":
+            QTimer.singleShot(0, self.historique_debit)
+        else:
+            QTimer.singleShot(0, lambda: self.test_debit(explicite=True))
+        return True
+
+    def historique_debit(self):
+        if not debit.historique():
+            return self.say("Je n'ai encore aucune mesure. Dis-moi « teste mon débit ».")
+        self._show_text("📶 Débit", debit.rapport(int(self.cfg.get("debit_abonnement", 0) or 0)),
+                        "Tu peux copier ce texte pour ton fournisseur.")
+
+    def test_debit(self, explicite=False):
+        if self.__dict__.get("_debit_en_cours"):
+            return self.say("Je suis déjà en train de mesurer…") if explicite else None
+        self._debit_en_cours = True
+        if explicite:
+            self.say("Je mesure ton débit (une quinzaine de secondes)…")
+        self.cfg["debit_jour"] = datetime.date.today().isoformat()
+        save_config(self.cfg)
+
+        def fini(m):
+            self._debit_en_cours = False
+            if isinstance(m, Exception) or not isinstance(m, dict):
+                return self.say("Je n'ai pas réussi à mesurer le débit.") if explicite else None
+            if m.get("down"):
+                debit.ajouter(m)
+            code, msg, conseil = debit.analyse(m, int(self.cfg.get("debit_abonnement", 0) or 0))
+            tt = self._phrases
+            if code == "bride":
+                self._debit_bride = m
+                if explicite or self.auto("debit"):
+                    self.ask_yes(tt(msg, conseil, "Je tente de réparer ? (oui / non)"),
+                                 lambda: self._reparer_debit(m))
+            elif explicite:
+                self.say(tt(msg, conseil))
+        self._bg(debit.mesurer, fini)
+
+    def _reparer_debit(self, m):
+        if not connexion or not connexion.lancer(debit.reparation(m), "Débit"):
+            return self.say("Je n'ai pas pu ouvrir de terminal pour réparer.")
+        self.say("Je relance la liaison avec ta box dans une fenêtre. Je remesure dans une minute.")
+
+        def apres():
+            self._bg(debit.mesurer, fini)
+
+        def fini(m2):
+            if not isinstance(m2, dict) or not m2.get("down"):
+                return self.say("Je n'arrive pas à remesurer pour l'instant.")
+            debit.ajouter(m2)
+            code, msg, conseil = debit.analyse(m2, int(self.cfg.get("debit_abonnement", 0) or 0))
+            if code != "bride":
+                self.happy_until = time.monotonic() + 2
+                return self.say(f"Mieux ! {m2['down']:.0f} Mb/s maintenant.")
+            self.say(self._phrases("C'est toujours bridé.", conseil, "Dis « historique du débit » pour avoir un "
+                                   "rapport à envoyer à ton fournisseur."))
+        QTimer.singleShot(60000, apres)
+
+    def _debit_tick(self):
+        """Une mesure par jour, quand tu ne joues pas, ne regardes pas de vidéo et n'es pas en appel."""
+        if not debit or GUEST or not self.cfg.get("debit_quotidien", True):
+            return
+        now = datetime.datetime.now()
+        if self.cfg.get("debit_jour") == now.date().isoformat() or not (9 <= now.hour < 23):
+            return
+        if self.__dict__.get("_jeu_pc") or (getattr(self, "brain", None) and self.brain.cat in ("jeu", "video", "appel")):
+            return
+        if self.battery_saving() or random.random() > 0.15:      # un moment au hasard de la journée
+            return
+        self.test_debit(explicite=False)
+
+    # =========================================================== 🌐 la connexion internet
+    def _connexion_command(self, text):
+        t = _sans_accents(text.lower().strip().rstrip(" !?."))
+        if re.search(r"(probleme|souci|bug|galere)s? (de|d'|avec (ma|la|le)) ?(co|connexion|internet|wifi|wi-fi|reseau)\b|"
+                     r"j'?ai (plus|pas) (d'?internet|internet|de (co|connexion|wifi|wi-fi|reseau)|(le |de )?(wifi|reseau))\b|"
+                     r"(internet|le wifi|le wi-fi|ma co|la co|ma connexion|la connexion|le reseau) (ne )?"
+                     r"(marche|fonctionne|passe) (plus|pas)|"
+                     r"(teste|verifie|repare|diagnostique|regarde) (ma |la |le )?(co|connexion|internet|wifi|wi-fi|reseau)\b|"
+                     r"internet (rame|est lent|coupe)|(ma |la )?(co|connexion) (rame|est lente|coupe)", t):
+            QTimer.singleShot(0, lambda: self.check_connexion(explicite=True))
+            return True
+        return False
+
+    def check_connexion(self, explicite=False):
+        if not connexion:
+            return
+        if explicite:
+            self.say("Je regarde ta connexion, étape par étape…")
+        self._bg(lambda: connexion.diagnostic(avec_portail=explicite),
+                 lambda d: self._connexion_rapport(d, explicite))
+
+    def _connexion_rapport(self, d, explicite):
+        if isinstance(d, Exception) or not isinstance(d, dict):
+            return self.say("Je n'ai pas réussi à tester la connexion.") if explicite else None
+        code = d.get("code", "ok")
+        msg = connexion.MSG.get(code, "").replace("{ms}", str(d.get("ms", 0)))
+        if code in ("ok", "lent"):
+            self._co_alerte = False
+            return self.say(msg) if explicite else None
+        if code == "dns" and d.get("dns_viki"):
+            msg += " C'est peut-être le DNS chiffré que j'ai réglé : je peux le remettre comme avant."
+        if code == "portail":
+            return self.ask_yes(msg + " Je t'ouvre la page de connexion ? (oui / non)",
+                                lambda: open_link("http://neverssl.com"))
+        if connexion.reparation(code):
+            return self.ask_yes(msg + " Je tente de réparer ? (oui / non)", lambda c=code: self._reparer_connexion(c))
+        self.say(msg + " " + connexion.CONSEIL.get(code, ""))
+
+    def _reparer_connexion(self, code):
+        if not connexion.lancer(connexion.reparation(code)):
+            return self.say("Je n'ai pas pu ouvrir de terminal pour réparer. " + connexion.CONSEIL.get(code, ""))
+        self.say("J'ai ouvert une fenêtre qui montre ce que je fais (elle peut te demander ton mot de passe). "
+                 "Je revérifie dans une demi-minute.")
+
+        def apres():
+            self._bg(lambda: connexion.diagnostic(avec_portail=False), fini)
+
+        def fini(d):
+            if isinstance(d, dict) and d.get("code") in ("ok", "lent"):
+                self._co_alerte = False
+                self.happy_until = time.monotonic() + 2
+                return self.say("C'est réparé, internet remarche !")
+            c = d.get("code", code) if isinstance(d, dict) else code
+            self.say("Ça ne remarche pas encore. " + (connexion.CONSEIL.get(c) or connexion.CONSEIL.get(code)
+                                                     or "Redémarre la box, puis ton PC."))
+        QTimer.singleShot(35000, apres)
+
+    def _connexion_tick(self):
+        """Chaque minute : un tout petit test. Deux échecs de suite -> elle cherche où ça bloque et te prévient."""
+        if not connexion or GUEST or not self.cfg.get("connexion_surveille", True) or self.__dict__.get("_co_test"):
+            return
+        self._co_test = True
+
+        def fini(ok):
+            self._co_test = False
+            if isinstance(ok, Exception):
+                return
+            if ok:
+                self._co_ratés = 0
+                if self.__dict__.get("_co_alerte"):
+                    self._co_alerte = False
+                    if not self.sleeping and self.auto("connexion"):
+                        self.happy_until = time.monotonic() + 2
+                        self.say("La connexion est revenue !")
+                return
+            self._co_ratés = self.__dict__.get("_co_ratés", 0) + 1
+            if self._co_ratés == 2 and not self.__dict__.get("_co_alerte"):
+                self._co_alerte = True
+                if not self.sleeping and self.auto("connexion"):
+                    self._bg(lambda: connexion.diagnostic(avec_portail=False),
+                             lambda d: self._connexion_rapport(d, False))
+        self._bg(connexion.rapide, fini)
+
+    # =========================================================== 💞 le mode copine et les moments à deux
+    def _copine_command(self, text):
+        t = _sans_accents(text.lower().strip().rstrip(" !?."))
+        k = copine.commande(t)
+        if not k:
+            return False
+        on = copine.actif(self.cfg)
+        nom = copine.petit_nom(self.cfg, self.cfg.get("prenom", ""))
+        if k == "on":
+            QTimer.singleShot(0, lambda: self.set_mode_copine(True))
+        elif k == "off":
+            QTimer.singleShot(0, lambda: self.set_mode_copine(False))
+        elif k == "calin":
+            self.react = ("caresse", time.monotonic())
+            self.happy_until = time.monotonic() + 2.5
+            self._spawn("coeur", 5 if on else 3)
+            self.say(random.choice(copine.CALINS))
+        elif k == "jetaime":
+            self.happy_until = time.monotonic() + 2.5
+            self.react = ("timide", time.monotonic())
+            self._spawn("coeur", 4)
+            self.say(random.choice(copine.JE_T_AIME if on else copine.JE_T_AIME_AMI).format(nom=nom).replace(" , ", " "))
+        elif k == "sortie":
+            if not on:
+                return False
+            self.say(random.choice(copine.SORTIE))
+        elif k in ("fin", "fin_repas", "fin_film"):
+            act = self.__dict__.get("activite")
+            vise = {"fin_repas": ("repas", "gouter"), "fin_film": ("film",)}.get(k)
+            if not act or (vise and act["type"] not in vise):
+                return k == "fin"
+            self.stop_activite()
+        elif k == "regarde":
+            QTimer.singleShot(0, lambda: self.copine_regarde(auto=False))
+        elif k == "repas":
+            self.start_activite("repas")
+        else:
+            self.start_activite(k)
+        return True
+
+    def set_mode_copine(self, on):
+        self.cfg["mode_copine"] = bool(on)
+        if on and not self.cfg.get("copine_depuis"):
+            self.cfg["copine_depuis"] = datetime.date.today().isoformat()
+        save_config(self.cfg)
+        if on:
+            self.happy_until = time.monotonic() + 3
+            self._spawn("coeur", 6)
+            self.say(copine.ACTIVE)
+        else:
+            self.say(copine.DESACTIVE)
+
+    def start_activite(self, kind, silencieux=False, auto=False):
+        """🍜 🍿 ☕ 🎮 un moment à deux : elle tient de quoi manger, boire, regarder ou jouer."""
+        if not copine or kind not in copine.ACTIVITES:
+            return
+        act = self.__dict__.get("activite")
+        if act and act["type"] == kind:
+            if not silencieux:
+                self.say(copine.PH_DEJA)
+            return
+        now = time.monotonic()
+        plat = kind
+        if kind == "repas":
+            plat = copine.repas_du_moment(datetime.datetime.now().hour)
+            if plat == "gouter":
+                kind = "gouter"
+        duree = copine.ACTIVITES[kind][0]
+        self.activite = {"type": kind, "plat": plat, "debut_m": now, "fin_m": now + duree if duree else None,
+                         "auto": auto, "vu": now}
+        self.big_motion = True
+        self._update_mask()
+        if not silencieux:
+            ph = copine.PH_DEBUT.get(plat) or copine.PH_DEBUT.get(kind) or []
+            if ph:
+                self.happy_until = now + 1.5
+                self.say(random.choice(ph))
+        if kind != "jeu":
+            self._stat_ensemble(kind)
+
+    def stop_activite(self, silencieux=False):
+        act = self.__dict__.get("activite")
+        self.activite = None
+        self._update_mask()
+        if act and not silencieux:
+            ph = copine.PH_FIN.get(act.get("plat")) or copine.PH_FIN.get(act["type"]) or []
+            if ph:
+                self.say(random.choice(ph))
+
+    def _stat_ensemble(self, kind):
+        st = self.cfg.setdefault("ensemble_stats", {})
+        st[kind] = st.get(kind, 0) + 1
+        save_config(self.cfg)
+
+    def chuchoter(self, text):
+        """Une réaction pendant le film : juste la bulle, sans la voix."""
+        self._bulle_seule = True
+        self.say(text)
+
+    def _langue_nom(self):
+        return {"fr": "français", "en": "anglais", "es": "espagnol", "ru": "russe", "zh": "chinois",
+                "ja": "japonais", "hi": "hindi"}.get(self.cfg.get("langue", "fr"), "français")
+
+    def copine_regarde(self, auto=False):
+        """👀 Elle regarde ton écran avec toi. Pendant un film (auto) : IA locale seulement, une petite phrase chuchotée."""
+        if not pratique:
+            return
+        if not auto and self.ia_remote():
+            return self.describe_screen(copine.REGARDE_PROMPT.format(langue=self._langue_nom()))
+
+        def chercher():
+            return self.vision_models()
+
+        def trouve(vm):
+            if isinstance(vm, Exception) or not vm:
+                if not auto:
+                    self.describe_screen(copine.REGARDE_PROMPT.format(langue=self._langue_nom()))
+                return
+            prompt = (copine.FILM_PROMPT if auto else copine.REGARDE_PROMPT).format(langue=self._langue_nom())
+            modele = self.cfg.get("manga_vision") if self.cfg.get("manga_vision") in vm else vm[0]
+            if not auto:
+                self.say("Fais voir…")
+
+            def travail():
+                chemin = pratique.screenshot()
+                img = QImage(chemin) if chemin else QImage()
+                try:
+                    os.unlink(chemin) if chemin and "viki_ecran" in chemin else None
+                except Exception:
+                    pass
+                if img.isNull():
+                    return ""
+                if img.width() > 1280:
+                    img = img.scaledToWidth(1280, Qt.TransformationMode.SmoothTransformation)
+                buf = QBuffer()
+                buf.open(QBuffer.OpenModeFlag.WriteOnly)
+                img.save(buf, "JPG", 85)
+                import base64
+                body = {"model": modele, "stream": False, "keep_alive": "2m", "options": {"temperature": 0.7},
+                        "messages": [{"role": "user", "content": prompt,
+                                      "images": [base64.b64encode(bytes(buf.data())).decode()]}]}
+                with self._ollama_open(body, 180) as r:
+                    txt = json.load(r)["message"]["content"]
+                return re.sub(r"<think>.*?</think>", "", txt or "", flags=re.S).strip()
+
+            def fini(txt):
+                if not isinstance(txt, str) or not txt:
+                    if not auto:
+                        self.say("Je n'ai pas réussi à bien voir, désolée.")
+                    return
+                txt = re.sub(r"^\[\w+\]\s*", "", txt).strip().strip('"«» ')
+                if auto:
+                    if self.__dict__.get("activite", {}) and self.activite["type"] == "film":
+                        self.chuchoter("🤫 " + txt[:140])
+                else:
+                    self.say(txt[:500])
+            self._bg(travail, fini)
+        self._bg(chercher, trouve)
+
+    def _copine_tick(self):
+        """Chaque minute : les moments automatiques (film, jeu), les rituels du mode copine."""
+        if not copine or GUEST:
+            return
+        mono, now = time.monotonic(), datetime.datetime.now()
+        aujourd = now.date().isoformat()
+        act = self.__dict__.get("activite")
+        on = copine.actif(self.cfg)
+        cat = self.brain.cat if getattr(self, "brain", None) else ""
+        jeu = bool(self.__dict__.get("_jeu_pc")) or cat == "jeu"
+        # fin naturelle d'un moment
+        if act and act.get("fin_m") and mono > act["fin_m"]:
+            self.stop_activite(silencieux=act.get("auto", False))
+            act = None
+        if act and act.get("auto"):
+            if (act["type"] == "jeu" and not jeu) or (act["type"] == "film" and cat != "video"):
+                if mono - act.get("vu", mono) > 90:            # plus de film / de jeu depuis un moment
+                    self.stop_activite(silencieux=True)
+                    act = None
+            else:
+                act["vu"] = mono
+        if not on:
+            return
+        # 🎮 / 🍿 elle joue et regarde avec toi, sans un mot
+        if not act and jeu:
+            self.start_activite("jeu", silencieux=True, auto=True)
+            return
+        if cat == "video":
+            vu = self.__dict__.setdefault("_video_depuis", mono)
+            if not act and mono - vu > 180:
+                self.start_activite("film", silencieux=True, auto=True)
+                act = self.activite
+        else:
+            self._video_depuis = mono
+        if act and act["type"] == "film" and self.cfg.get("copine_regarde") and mono - self.__dict__.get("_film_vu", 0) > 600:
+            self._film_vu = mono
+            self.copine_regarde(auto=True)
+        if act or self.fs_hidden or self.sleeping or self.bubble_text or self.concentree() or jeu \
+                or (getattr(self, "brain", None) and self.brain.quiet()):
+            return
+        present = mono - self.last_interaction < 10 * 60
+        if not present:
+            return
+        dits = self.cfg.setdefault("copine_dit", {})
+        # 🎂 nos « anniversaires »
+        msg = copine.anniversaire(self.cfg)
+        if msg and dits.get("anniv") != aujourd:
+            dits["anniv"] = aujourd
+            save_config(self.cfg)
+            self.happy_until = mono + 3
+            self._spawn("coeur", 8)
+            self.say(msg)
+            self.souvenir(msg, emo="💞")
+            return
+        # 🌙 tard dans la nuit : va dormir (une fois par nuit)
+        if 1 <= now.hour < 5 and dits.get("nuit") != aujourd and mono - self.last_interaction < 120:
+            dits["nuit"] = aujourd
+            save_config(self.cfg)
+            return self.say(random.choice(copine.BONNE_NUIT_TARD).format(
+                nom=copine.petit_nom(self.cfg, self.cfg.get("prenom", ""))))
+        # 🍜 on mange ensemble ?
+        repas = "midi" if (12, 10) <= (now.hour, now.minute) <= (13, 0) else \
+            "soir" if (19, 30) <= (now.hour, now.minute) <= (20, 20) else ""
+        if repas and self.cfg.get("copine_repas", True) and dits.get("repas_" + repas) != aujourd:
+            dits["repas_" + repas] = aujourd
+            save_config(self.cfg)
+            return self.ask_yes(random.choice(copine.PROPOSE_REPAS), lambda: self.start_activite("repas"))
+        # 💌 un mot doux (deux par jour au plus, espacés)
+        if self.cfg.get("copine_mots", True) and 10 <= now.hour < 22:
+            n = dits.get("mots_n", 0) if dits.get("mots_jour") == aujourd else 0
+            if n < 2 and mono - self.__dict__.get("_mot_doux", -99999) > 3 * 3600 and random.random() < 0.08:
+                self._mot_doux = mono
+                dits["mots_jour"], dits["mots_n"] = aujourd, n + 1
+                save_config(self.cfg)
+                self._spawn("coeur", 2)
+                self.say(random.choice(copine.MOTS_DOUX).format(
+                    nom=copine.petit_nom(self.cfg, self.cfg.get("prenom", ""))))
+
     def _ensemble_command(self, text):
         t = _sans_accents(text.lower().strip().rstrip(" !?."))
         actions = [
@@ -21056,7 +21952,7 @@ class Companion(QWidget):
         g = self.__dict__.get("_guirlande")
         if g is None:
             g = self._guirlande = saisons.Guirlande()
-        g.montrer(minutes or float(self.cfg.get("guirlande_minutes", 5)))
+        g.montrer(minutes or float(self.cfg.get("guirlande_minutes", 1)))
 
     def cacher_guirlande(self):
         g = self.__dict__.get("_guirlande")
@@ -21168,8 +22064,8 @@ class Companion(QWidget):
         # ✨ la guirlande (décembre → Épiphanie) et 🎃 la citrouille (Halloween)
         if saisons:
             veut = fete and self.cfg.get("guirlande", True) and self.cfg.get("effets_ecran", True) and p in ("avent", "noel")
-            if veut and self.__dict__.get("_guirlande_jour") != aujourd:   # ✨ une fois par jour, quelques minutes
-                self._guirlande_jour = aujourd
+            if veut and self.cfg.get("guirlande_jour") != aujourd:   # ✨ une fois par jour (même si Viki redémarre), 1 minute
+                self.cfg["guirlande_jour"] = aujourd
                 self.montrer_guirlande()
             g = self.__dict__.get("_guirlande")
             if g is not None and g.isVisible() and (not veut or self.fs_hidden):
@@ -23008,6 +23904,17 @@ class Companion(QWidget):
 
     def _idle_anim(self, now, kind=None):
         self.next_idle_anim = now + random.uniform(35, 110)
+        if kind is None and copine and self.cfg.get("petites_occupations", True) \
+                and not self.__dict__.get("activite") and not self.cfg.get("a11y_mouvement") \
+                and not self.battery_saving() and random.random() < 0.3:
+            h = datetime.datetime.now().hour
+            occ = random.choices(["eau", "grignote", "sport", "lecture"],
+                                 [3, 2, 0 if h >= 21 or h < 7 else 2, 3])[0]
+            self.start_activite(occ, silencieux=True, auto=True)
+            if random.random() < 0.3 and not self.bubble_text and self.auto("envies"):
+                QTimer.singleShot(1500, lambda o=occ: self.say(random.choice(copine.OCCUPATIONS[o])))
+            self.next_idle_anim = now + copine.ACTIVITES[occ][0] + random.uniform(30, 90)
+            return
         if kind is None:
             night = datetime.datetime.now().hour >= 22 or datetime.datetime.now().hour < 6
             choices = ["etirement", "regarde", "fredonne", "clin", "sourire", "baille"]
@@ -23127,6 +24034,8 @@ class Companion(QWidget):
         # l'humeur baisse doucement si on l'ignore longtemps
         if mono - self.last_interaction > 30 * 60:
             self._mood(-1 if self.cfg.get("mood", 70) > 15 else 0)
+        if sessions and not GUEST:
+            sessions.signe_de_vie(self.cfg)
         save_config(self.cfg)
         self._check_battery()
         self._check_pomodoro()
@@ -23138,6 +24047,26 @@ class Companion(QWidget):
         self._fond_tick()
         self._night_tick()
         self._week_digest_tick()
+        try:
+            self._regard_tick()
+        except Exception:
+            log_error("regard")
+        try:
+            self._gestion_tick()
+        except Exception:
+            log_error("gestion")
+        try:
+            self._debit_tick()
+        except Exception:
+            log_error("débit")
+        try:
+            self._connexion_tick()
+        except Exception:
+            log_error("connexion")
+        try:
+            self._copine_tick()
+        except Exception:
+            log_error("copine")
         try:
             self._ensemble_tick()
         except Exception:
@@ -24730,6 +25659,9 @@ class Companion(QWidget):
         self.setVisible(not self.isVisible())
 
     def quit(self):
+        self._sessions_fermer()
+        if docteur and self.__dict__.get("_boite_timer") and self._boite_timer.isActive():
+            docteur.boite_fin()                         # 📼 arrêt normal : ce n'est pas un plantage
         self.cfg["pos"] = self.cfg.get("home_pos") if (self.perch_target and self.cfg.get("home_pos")) \
             else [self.x(), self.y()]
         save_config(self.cfg)
@@ -25226,6 +26158,15 @@ def make_follow_window(comp):
                 self.cine.addItem(it)
             self.state.setText("✅ (Sans clé TMDB : les actus des sorties. Double-clic pour lire.)")
     return W()
+
+
+def docteur_titre(t):
+    """Titre de fenêtre -> nom court du programme (pour la boîte noire)."""
+    try:
+        import regard
+        return regard.titre_propre(t)[0] if t else ""
+    except Exception:
+        return ""
 
 
 def shlex_quote(t):
