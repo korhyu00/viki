@@ -1584,7 +1584,17 @@ class SettingsWindow(QWidget):
         self._switch(card, "S'endort quand on la laisse seule", "Elle fait une sieste après un moment sans toi.",
                      "sleepy")
         self._switch(card, "Danse sur la musique", "Quand une musique joue sur ton PC.", "music_dance")
+        self._switch(card, "Danse sur le vrai tempo", "Elle écoute le rythme de la chanson qui joue (le son est "
+                     "analysé sur ton PC, jamais enregistré).", "danse_rythme", default=True)
         self._switch(card, "Se promène sur l'écran", "Elle marche un peu toute seule.", "walk")
+        self._switch(card, "💭 Ses pensées", "De temps en temps, une petite bulle muette : ce à quoi elle pense.",
+                     "pensees", default=True)
+        self._switch(card, "🤧 Petits gestes", "Elle éternue, a le hoquet, frissonne quand il fait froid…",
+                     "petits_gestes", default=True)
+        self._switch(card, "🌡️ Elle ressent ton PC", "Elle s'évente quand il chauffe, se tasse quand la mémoire "
+                     "est pleine.", "corps_pc", default=True)
+        self._switch(card, "📝 Ses post-it", "Un petit mot collé sur le bureau, une fois par jour au plus. "
+                     "Glisse-le où tu veux, ✕ pour le décoller.", "postits", default=True)
         if self.C.extras and not self.C.GUEST:
             self._switch(card, "Commente ce que tu fais", "Jeux, travail, heure tardive, musique en boucle.",
                          "activite", default=True)

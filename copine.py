@@ -28,6 +28,7 @@ ACTIVITES = {
     "grignote": (30, 3.8),
     "sport": (40, 1.7),
     "lecture": (60, 0),
+    "eventail": (35, 0),          # 🌡️ le PC chauffe : elle s'évente
 }
 OCCUPATIONS = {   # type -> phrases (dites seulement de temps en temps)
     "eau": ["Je bois un peu d'eau. Tu devrais en boire aussi !", "Un verre d'eau, ça fait du bien."],
@@ -472,6 +473,26 @@ def dessiner(p, act, main, bouche, s, t, now):
         _haltere(p, _lerp(bas, haut, k), s)
     elif kind == "lecture":
         _livre(p, main + QPointF(0, s * 0.15), s, t)
+    elif kind == "eventail":
+        _eventail(p, QPointF(bouche.x() + s * 0.95, bouche.y() + s * 0.45), s * 1.25, t)
+    p.restore()
+
+
+def _eventail(p, c, s, t):
+    """Un éventail qu'elle agite devant son visage."""
+    p.save()
+    p.translate(c)
+    p.rotate(-25 + 22 * math.sin(t * 9))
+    r = s * 0.75
+    for i in range(7):
+        a0 = 200 + i * 20
+        coul = QColor(255, 140, 170) if i % 2 else QColor(255, 205, 220)
+        p.setPen(QPen(QColor(150, 70, 90), max(1.0, s * 0.02)))
+        p.setBrush(coul)
+        p.drawPie(QRectF(-r, -r, 2 * r, 2 * r), int(a0 * 16), int(20 * 16))
+    p.setBrush(QColor(120, 70, 50))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(QPointF(0, 0), s * 0.06, s * 0.06)
     p.restore()
 
 

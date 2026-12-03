@@ -756,6 +756,162 @@ APP_CATS = {
 }
 
 
+# ---------------------------------------------------------------- KDE Wayland : KWin nous dit la fenêtre active
+_KWIN = {"cls": "", "titre": "", "t": 0.0, "actif": False}
+KWIN_SCRIPT = r"""
+var vus = [];
+function envoi(w) {
+    if (!w) return;
+    callDBus("org.viki.Fenetre", "/fenetre", "org.viki.Fenetre", "actif",
+             String(w.resourceClass || ""), String(w.caption || ""));
+}
+function suivre(w) {
+    if (!w) return;
+    envoi(w);
+    if (vus.indexOf(w) < 0) {
+        vus.push(w);
+        if (vus.length > 200) vus.shift();
+        try { w.captionChanged.connect(function () {
+            var a = workspace.activeWindow !== undefined ? workspace.activeWindow : workspace.activeClient;
+            if (a === w) envoi(w); }); } catch (e) {}
+    }
+}
+if (workspace.windowActivated !== undefined) {
+    workspace.windowActivated.connect(suivre);
+    suivre(workspace.activeWindow);
+} else {
+    workspace.clientActivated.connect(suivre);
+    suivre(workspace.activeClient);
+}
+"""
+
+
+def kwin_suivre():
+    """Sous KDE Wayland, les outils X11 ne voient pas les fenêtres : on demande à KWin (script local, D-Bus de
+    session) de nous prévenir à chaque changement de fenêtre active ou de titre. À appeler depuis l'interface.
+    -> True si c'est en place."""
+    if IS_WIN or _KWIN["actif"] or not os.environ.get("WAYLAND_DISPLAY") or \
+            "kde" not in (os.environ.get("XDG_CURRENT_DESKTOP", "") + os.environ.get("DESKTOP_SESSION", "")).lower():
+        return _KWIN["actif"]
+    try:
+        from PyQt6.QtCore import QObject, pyqtClassInfo, pyqtSlot
+        from PyQt6.QtDBus import QDBus, QDBusConnection, QDBusMessage
+        bus = QDBusConnection.sessionBus()
+        if not bus.isConnected():
+            return False
+
+        @pyqtClassInfo("D-Bus Interface", "org.viki.Fenetre")
+        class _Recepteur(QObject):
+            @pyqtSlot(str, str)
+            def actif(self, cls, titre):
+                _KWIN.update(cls=(cls or "").lower(), titre=titre or "", t=time.monotonic())
+
+        global _RECEPTEUR
+        _RECEPTEUR = _Recepteur()
+        if not bus.registerService("org.viki.Fenetre"):
+            return False
+        bus.registerObject("/fenetre", _RECEPTEUR, QDBusConnection.RegisterOption.ExportAllSlots)
+        f = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "viki-kwin-fenetre.js"
+        f.write_text(KWIN_SCRIPT)
+
+        def appel(meth, *args):
+            m = QDBusMessage.createMethodCall("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", meth)
+            if args:
+                m.setArguments(list(args))
+            r = bus.call(m, QDBus.CallMode.Block, 3000)
+            if r.type() == QDBusMessage.MessageType.ErrorMessage:
+                raise RuntimeError(r.errorMessage())
+            return r.arguments()
+        try:
+            appel("unloadScript", "viki-fenetre")
+        except Exception:
+            pass
+        appel("loadScript", str(f), "viki-fenetre")
+        appel("start")
+        _KWIN["actif"] = True
+        return True
+    except Exception:
+        return False
+
+
+def kwin_arreter():
+    """À la fermeture de Viki : on retire notre petit script de KWin."""
+    if not _KWIN["actif"]:
+        return
+    try:
+        from PyQt6.QtDBus import QDBus, QDBusConnection, QDBusMessage
+        m = QDBusMessage.createMethodCall("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript")
+        m.setArguments(["viki-fenetre"])
+        QDBusConnection.sessionBus().call(m, QDBus.CallMode.Block, 1500)
+    except Exception:
+        pass
+    _KWIN["actif"] = False
+
+
+# ---------------------------------------------------------------- une vidéo qui joue (MPRIS, tous les bureaux Linux)
+LECTEURS_VIDEO = ("vlc", "mpv", "haruna", "celluloid", "totem", "smplayer", "clapper", "showtime", "dragonplayer",
+                  "kaffeine", "mplayer", "freetube", "stremio", "kodi", "jellyfin", "plex", "parole", "qmplay",
+                  "hypnotix", "io.github", "org.gnome.totem", "videos")
+NAVIGATEURS_MPRIS = ("firefox", "chromium", "chrome", "brave", "vivaldi", "librewolf", "zen", "edge", "opera",
+                     "plasma-browser-integration", "floorp", "waterfox")
+AUDIO_EXT = re.compile(r"\.(mp3|flac|ogg|oga|opus|m4a|aac|wav|wma|alac|ape)(\?|$)", re.I)
+_VIDEO = [-1e9, None]
+
+
+def video_en_cours():
+    """(lecteur, titre) d'une vidéo en train de jouer (VLC, mpv, Haruna… ou un navigateur), sinon None.
+    Marche même sous Wayland et en plein écran. Résultat gardé 4 s."""
+    if IS_WIN:
+        return None
+    now = time.monotonic()
+    if now - _VIDEO[0] < 4:
+        return _VIDEO[1]
+    res = None
+    try:
+        from PyQt6.QtDBus import QDBus, QDBusConnection, QDBusMessage
+        bus = QDBusConnection.sessionBus()
+        r = bus.interface().registeredServiceNames()
+        noms = [str(n) for n in (r.value() if hasattr(r, "value") else r) if str(n).startswith("org.mpris.MediaPlayer2.")]
+
+        def val(v):
+            for f in ("variant", "value"):
+                if hasattr(v, f) and not isinstance(v, (str, bytes, int, float, list, dict)):
+                    try:
+                        v = getattr(v, f)()
+                    except Exception:
+                        pass
+            return v
+        for svc in noms:
+            nom = svc[len("org.mpris.MediaPlayer2."):].lower()
+            video = any(k in nom for k in LECTEURS_VIDEO)
+            nav = any(k in nom for k in NAVIGATEURS_MPRIS)
+            if not (video or nav):
+                continue
+            m = QDBusMessage.createMethodCall(svc, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll")
+            m.setArguments(["org.mpris.MediaPlayer2.Player"])
+            rep = bus.call(m, QDBus.CallMode.Block, 800)
+            if rep.type() == QDBusMessage.MessageType.ErrorMessage or not rep.arguments():
+                continue
+            props = {k: val(v) for k, v in rep.arguments()[0].items()}
+            if str(props.get("PlaybackStatus") or "") != "Playing":
+                continue
+            md = props.get("Metadata") or {}
+            md = {k: val(v) for k, v in dict(md).items()} if isinstance(md, dict) else {}
+            url, titre = str(md.get("xesam:url") or ""), str(md.get("xesam:title") or "")
+            if AUDIO_EXT.search(url) or (nav and re.search(r"music\.youtube|spotify|deezer|soundcloud", url, re.I)):
+                continue                                   # c'est de la musique, pas une vidéo
+            if nav and re.search(r"spotify|deezer|soundcloud|youtube music|apple music|tidal|qobuz", titre, re.I):
+                continue
+            if not titre and url:
+                titre = os.path.basename(url.split("?")[0])
+            res = (nom.split(".")[0], titre)
+            break
+    except Exception:
+        res = None
+    _VIDEO[:] = [now, res]
+    return res
+
+
 def active_window():
     """(classe, titre) de la fenêtre active, ou ("", "")."""
     if IS_WIN:
@@ -763,6 +919,8 @@ def active_window():
             return plateforme.active_window()
         except Exception:
             return "", ""
+    if _KWIN["actif"] and _KWIN["t"]:                      # KDE Wayland : ce que KWin nous a dit
+        return _KWIN["cls"], _KWIN["titre"]
     try:
         if shutil.which("kdotool"):
             wid = subprocess.run(["kdotool", "getactivewindow"], capture_output=True, text=True,

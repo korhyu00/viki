@@ -301,6 +301,10 @@ try:
 except Exception:
     docteur = None
 try:
+    import vivante                      # 🌱 pensées, post-it, tempo de la musique, carnet
+except Exception:
+    vivante = None
+try:
     import memoire_ram                  # 🧠 les barrettes de RAM et leurs erreurs
 except Exception:
     memoire_ram = None
@@ -561,6 +565,12 @@ DEFAULT_CONFIG = {
     "debit_abonnement": 0,         # ton débit d'abonnement en Mb/s (0 : elle l'apprend)
     "petites_occupations": True,   # 🧃 elle boit, grignote, fait du sport, lit… quand elle s'ennuie
     "commente_ecran": True,        # 👀 un petit commentaire sur la vidéo / la page que tu regardes (rare)   # 🌐 elle repère quand internet coupe et propose de réparer
+    "pensees": True,               # 💭 ses pensées muettes, de temps en temps
+    "postits": True,               # 📝 un petit mot collé sur le bureau (une fois par jour au plus)
+    "petits_gestes": True,         # 🤧 éternuer, hoquet, frissons…
+    "corps_pc": True,              # 🌡️ elle ressent ton PC (s'évente quand il chauffe…)
+    "danse_rythme": True,          # 🎵 danser sur le vrai tempo (le son est analysé, jamais enregistré)
+    "carnet": {},                  # 📓 ce que tu aimes (films, jeux, musique), pour en reparler
     "mode_copine": False,          # 💞 option : plus tendre, rituels, moments à deux (jamais activé tout seul)
     "copine_repas": True,          # elle propose de manger ensemble (mode copine)
     "copine_mots": True,           # un mot doux de temps en temps (mode copine)
@@ -758,7 +768,8 @@ NAT_ENGINES = {
 FPS = 30
 REACT_LEN = {"assise": 4.0, "etirement": 2.0, "regarde": 1.9, "fredonne": 2.6, "vertige": 2.8,
              "atterrissage": 0.7, "salut": 1.8, "caresse": 2.0, "danse": 4.0, "timide": 2.4, "surprise": 1.4,
-             "reflexion": 3.0, "content": 1.6, "triste": 2.5}
+             "reflexion": 3.0, "content": 1.6, "triste": 2.5,
+             "eternue": 1.6, "hoquet": 0.6, "frisson": 1.8, "ecrasee": 3.0, "rythme": 4.0}
 if marionnette:                   # durée des mouvements scriptés de la marionnette
     REACT_LEN.update({k: v["len"] for k, v in marionnette.MOTIONS.items() if k not in REACT_LEN})
 BUBBLE_AREA = 150      # hauteur réservée au-dessus de la tête pour la bulle
@@ -2270,6 +2281,8 @@ MUETS_TYPES = [   # 🔕 ce qu'elle peut te dire d'elle-même (clé, libellé)
     ("bravo", "Me féliciter à la fin d'une longue session"),
     ("erreurs", "Proposer d'expliquer une commande qui échoue dans mon terminal"),
     ("reunion", "Me dire qu'elle se fait discrète pendant un appel"),
+    ("pensees", "Ses pensées (petites bulles muettes)"), ("postit", "Ses post-it sur le bureau"),
+    ("carnet", "Reparler de ce que j'ai regardé, joué ou écouté"), ("pause", "Me proposer une pause après une longue séance"),
     ("reprendre", "Proposer de reprendre où j'en étais"),
     ("logs", "Les erreurs des fichiers que je lui fais surveiller"),
     ("convertir", "Convertir ce que je copie (°F, miles, heures…)"),
@@ -3073,6 +3086,17 @@ class ChampAuto(QPlainTextEdit):
             b = b.next()
         return max(1, n)
 
+    def setPlaceholderText(self, t):
+        """Le texte d'aide reste sur une ligne (coupé par « … » s'il est trop long), sans déborder du champ."""
+        self._ph_complet = t or ""
+        self._ph_maj()
+
+    def _ph_maj(self):
+        t = self.__dict__.get("_ph_complet", "")
+        larg = self.viewport().width() - 2 * int(self.document().documentMargin()) - 6
+        court = self.fontMetrics().elidedText(t, Qt.TextElideMode.ElideRight, larg) if larg > 20 else t
+        super().setPlaceholderText(court)
+
     def _ajuster(self):
         fm = self.fontMetrics()
         m = self.contentsMargins()
@@ -3090,10 +3114,12 @@ class ChampAuto(QPlainTextEdit):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self._ph_maj()
         QTimer.singleShot(0, self._ajuster)
 
     def showEvent(self, e):
         super().showEvent(e)
+        self._ph_maj()
         QTimer.singleShot(0, self._ajuster)
 
 
@@ -3137,7 +3163,6 @@ class InputBox(QWidget):
         self.edit = ChampAuto()
         _ph = "Écris-lui…" if self.compact else "Écris-lui…   (Entrée : envoyer · Échap : fermer)"
         self.edit.setPlaceholderText(i18n.tr(_ph) if i18n else _ph)
-        self.edit.setToolTip("Entrée : envoyer · Maj+Entrée : nouvelle ligne · Échap : fermer · ↑ : messages précédents")
         self.edit.setStyleSheet(
             "QPlainTextEdit { background: rgba(255,255,255,245); border: 2px solid #c05a7a; border-radius: %dpx;"
             " padding: %s; font-size: %s; color: rgb(35,22,30); }"
@@ -5914,6 +5939,12 @@ class Companion(QWidget):
             except Exception:
                 pass
         QTimer.singleShot(1500, self._hello)
+        if vivante:
+            self.tempo = vivante.Tempo()
+            if not GUEST:
+                QTimer.singleShot(4000, self._postits_restaurer)
+        if extras and not IS_WIN:                     # KDE Wayland : KWin nous dira la fenêtre active
+            QTimer.singleShot(2500, lambda: extras.kwin_suivre() and log_info("Fenêtre active : suivie par KWin"))
         if mods and not GUEST:
             QTimer.singleShot(2500, self._mods_code_demarrer)
         if self.cfg.get("couleurs_fond") and self.cfg.get("theme_couleur"):
@@ -5979,7 +6010,7 @@ class Companion(QWidget):
         while True:
             try:
                 st = subprocess.run([pc, "status"], capture_output=True, text=True, timeout=3).stdout.strip()
-                playing = st == "Playing"
+                playing = st == "Playing" and not (extras and extras.video_en_cours())   # un film n'est pas de la musique
                 title = ""
                 if playing:
                     title = subprocess.run([pc, "metadata", "title"], capture_output=True,
@@ -5991,6 +6022,12 @@ class Companion(QWidget):
                     if len(g) > 300:
                         for k in sorted(g, key=g.get)[:100]:
                             g.pop(k, None)
+                if playing and title and vivante:
+                    vivante.noter(self.cfg, "musique", title)
+                    tp = self.__dict__.get("tempo")
+                    if tp is not None and self.cfg.get("danse_rythme", True) and self.cfg.get("music_dance", True) \
+                            and (title != self.music_title or time.monotonic() - tp.vu > 60):
+                        tp.mesurer()                           # le tempo de cette chanson (son analysé, pas gardé)
                 if playing and title and title != self.music_title and self.cfg.get("music_dance", True):
                     self.music_title = title
                     self.bridge.music_started.emit()
@@ -7518,7 +7555,11 @@ class Companion(QWidget):
                 and not self.drag and not self._talking(now) and now > self.next_music_move):
             if self.sleeping:
                 self.sleeping = False
-            self.react = (random.choice(["fredonne", "pieds", "fredonne"]), now)
+            tp = self.__dict__.get("tempo")
+            if tp is not None and self.cfg.get("danse_rythme", True) and tp.battement(now) is not None:
+                self.react = ("rythme", now)                 # 🎵 sur le vrai tempo de la chanson
+            else:
+                self.react = (random.choice(["fredonne", "pieds", "fredonne"]), now)
             self.happy_until = now + 1.5
             self._spawn("note", 2)
             self.next_music_move = now + REACT_LEN.get(self.react[0], 1.8) + random.uniform(0.2, 1.5)
@@ -7778,6 +7819,32 @@ class Companion(QWidget):
             elif kind == "caresse":
                 sy -= 0.02 * abs(math.sin(d * 5))
                 rot += 0.8 * math.sin(d * 5)
+            elif kind == "eternue":     # aaa… tchoum !
+                if d < 0.9:
+                    sy += 0.02 * (d / 0.9)
+                    rot -= 2.5 * (d / 0.9)
+                else:
+                    k = math.exp(-(d - 0.9) * 6)
+                    rot += 5 * k
+                    sy -= 0.03 * k
+                    dx += 4 * k
+            elif kind == "hoquet":      # hic !
+                hop = -7 * math.exp(-d * 9) * abs(math.sin(d * 14))
+            elif kind == "frisson":     # brrr
+                dx += 1.6 * math.sin(d * 55) * math.exp(-d * 0.8)
+                sx -= 0.01
+            elif kind == "ecrasee":     # la mémoire du PC est pleine : elle se tasse
+                k = min(1.0, d / 0.4) * min(1.0, max(0.0, (REACT_LEN["ecrasee"] - d) / 0.5))
+                sy -= 0.06 * k
+                sx += 0.04 * k
+            elif kind == "rythme":      # 🎵 sur le vrai tempo : elle touche le sol à chaque temps
+                tp = self.__dict__.get("tempo")
+                b = tp.battement(now) if tp else None
+                if b is not None:
+                    hop = -6 * math.sin(math.pi * b)
+                    beats = (now - tp.phase0) / (60.0 / tp.bpm)
+                    rot += 2.2 * math.sin(math.pi * beats)
+                    sy -= 0.012 * (1 - math.sin(math.pi * b))
             elif kind == "assise":      # elle s'assoit un moment
                 k = min(1.0, d / 0.4) * min(1.0, max(0.0, (REACT_LEN["assise"] - d) / 0.4))
                 sy -= 0.07 * k
@@ -10770,6 +10837,31 @@ class Companion(QWidget):
                 r"trouve pas|trouves pas|marche pas|fonctionne pas|repond pas|diagnostic|pourquoi|introuvable|"
                 r"can.?t find|not working", _sans_accents(text.lower())):
             QTimer.singleShot(0, self.diagnostic_ollama)
+            return True
+        tv = _sans_accents(text.lower()).strip(" ?!.")
+        if vivante and re.search(r"(laisse|colle|ecris)[- ]?(moi )?(un )?(petit )?(mot|post-?it)|leave me a (little )?note|"
+                                  r"(stick|write) (me )?a (sticky )?note|dejame una nota", tv):
+            QTimer.singleShot(0, lambda: self.coller_postit())
+            return True
+        if vivante and re.search(r"(enleve|retire|decolle|vire|efface)[rsz]? (tous )?(les |tes )?post-?its?|"
+                                  r"remove (the |your )?(sticky )?notes|quita (las |tus )?notas", tv):
+            QTimer.singleShot(0, self.enlever_postits)
+            self.say("Je décolle mes petits mots.")
+            return True
+        if vivante and re.search(r"\b(ton carnet|tes notes sur moi|qu'?est[- ]ce que j'?aime|ce que j'?aime|mes gouts|"
+                                  r"your notebook|what do i like|tu cuaderno)\b", tv):
+            QTimer.singleShot(0, self.montrer_carnet)
+            return True
+        if vivante and re.search(r"vide (ton|le) carnet|efface (ton|le) carnet|empty your notebook|vacia tu cuaderno", tv):
+            self.cfg["carnet"] = {}
+            save_config(self.cfg)
+            self.say("C'est fait, mon carnet est tout neuf.")
+            return True
+        m_ = re.search(r"(?:retire|enleve|oublie) (.{2,60}) (?:de|du) (?:ton )?carnet", tv)
+        if vivante and m_:
+            n_ = vivante.oublier(self.cfg, m_.group(1))
+            save_config(self.cfg)
+            self.say(f"C'est oublié ({n_})." if n_ else "Je n'ai rien noté de tel.")
             return True
         if memoire_ram and memoire_ram.commande(_sans_accents(text.lower())):
             QTimer.singleShot(0, self.open_ram)
@@ -14505,6 +14597,8 @@ class Companion(QWidget):
         if not self.cfg.get("jeux_suivi", True):
             return
         for ev in evs:
+            if vivante and ev[0] == "debut":
+                vivante.noter(self.cfg, "jeu", ev[1])
             txt = fun.game_lines(ev, self.cfg.get("prenom", "").strip())
             if not txt:
                 continue
@@ -17327,9 +17421,11 @@ class Companion(QWidget):
                     cur_idle = time.monotonic() - self._cursor[1]
                     idle = cerveau.idle_seconds(cur_idle)
                     locked = cerveau.screen_locked() if idle > 60 else False
-                    if B.cat == "video" and not locked:     # devant un film on ne touche à rien : on est là quand même
+                    vid = extras.video_en_cours() if extras else None
+                    if (B.cat == "video" or vid) and not locked:   # devant un film on ne touche à rien : on est là
                         idle = min(idle, 60)
                         self._spectateur_m = time.monotonic()
+                    self._idle_sys = idle
                     ev = B.presence_tick(idle, locked)
                     if ev:
                         self.bridge.bg_done.emit(self._on_presence, ev)
@@ -17338,6 +17434,14 @@ class Companion(QWidget):
                     call = cerveau.in_call() if n % 2 == 0 or B.cat == "appel" else B.cat == "appel"
                     game = extras.running_game()
                     cat = "jeu" if game else extras.categorize(cls, title)
+                    vid = None if game else extras.video_en_cours()
+                    if vid and cat in ("", "web", "video") and not re.search(r"viki|compagnon|python", cls or ""):
+                        # une vidéo joue (VLC, mpv, YouTube…) : même si la fenêtre n'a pas pu être lue (Wayland)
+                        lect, vt = vid
+                        if cat != "video" or not title:
+                            title = f"{vt} - {lect}" if vt else lect
+                            cls = cls or lect
+                        cat = "video"
                     if self.games is not None and self.cfg.get("jeux_suivi", True):
                         evs = self.games.tick(game, 60.0 if self.battery_saving() else 20.0)
                         if evs:
@@ -21567,6 +21671,8 @@ class Companion(QWidget):
             if video and not self.fs_hidden and not self.sleeping:
                 self._idle_anim(mono, "regarde")            # elle tourne les yeux vers ta vidéo
             return
+        if vivante and mono - vu[1] >= 45:
+            vivante.noter(self.cfg, "film" if video and not site else "video" if video else "site", t)
         if vu[2] or mono - vu[1] < 45:
             return
         ecart = 8 * 60 if video else 45 * 60
@@ -21737,6 +21843,10 @@ class Companion(QWidget):
         g = self.__dict__.get("gestion")
         if g is None:
             g = self.gestion = docteur.Gestion()
+        try:
+            self._corps_pc(m)
+        except Exception:
+            log_error("corps")
         faits = [g.chaleur(m), g.memoire(m, self._liberer_memoire)]
         if procs is not None:
             pp = self.__dict__.get("_jeu_nom", "") or (self.brain.app if getattr(self, "brain", None) else "")
@@ -24248,10 +24358,17 @@ class Companion(QWidget):
             self.next_idle_anim = now + copine.ACTIVITES[occ][0] + random.uniform(30, 90)
             return
         if kind is None:
-            night = datetime.datetime.now().hour >= 22 or datetime.datetime.now().hour < 6
-            choices = ["etirement", "regarde", "fredonne", "clin", "sourire", "baille"]
-            weights = [2, 3, 2, 2, 2, 4 if night else 1]
+            maint = datetime.datetime.now()
+            night = maint.hour >= 22 or maint.hour < 6
+            froid = maint.month in (11, 12, 1, 2) and (maint.hour >= 18 or maint.hour < 9)
+            gestes = self.cfg.get("petits_gestes", True) and not self.cfg.get("a11y_mouvement")
+            choices = ["etirement", "regarde", "fredonne", "clin", "sourire", "baille", "eternue", "hoquet", "frisson"]
+            weights = [2, 3, 2, 2, 2, 4 if night else 1, 0.5 if gestes else 0, 0.4 if gestes else 0,
+                       (2 if froid else 0) if gestes else 0]
             kind = random.choices(choices, weights)[0]
+        if kind in ("eternue", "hoquet", "frisson"):
+            self._petit_geste(now, kind)
+            return
         talk = random.random() < 0.25
         if kind == "clin":
             self.wink_eye, self.wink_until = random.randint(0, 1), now + 0.5
@@ -24273,6 +24390,160 @@ class Companion(QWidget):
                 self.happy_until = now + 1.8
                 if talk:
                     QTimer.singleShot(1800, lambda: self.say_from("etirement"))
+
+    # =========================================================== 🌱 plus vivante
+    def _petit_geste(self, now, kind):
+        """🤧 éternuer, hoquet, frissonner : de petits gestes au hasard (une bulle muette, pas de voix)."""
+        if kind == "hoquet":                                 # le hoquet vient par séries
+            for i in range(random.randint(3, 5)):
+                QTimer.singleShot(int(i * random.uniform(1800, 3200)),
+                                  lambda: (setattr(self, "react", ("hoquet", time.monotonic())),
+                                           self._bulle_geste("hic !")))
+            return
+        self.react = (kind, now)
+        if kind == "eternue":
+            QTimer.singleShot(900, lambda: (self._bulle_geste("Atchoum !"),
+                                            self._spawn("goutte", 2, 0.4)))
+            if random.random() < 0.5:
+                QTimer.singleShot(2600, lambda: self._bulle_geste("…pardon !"))
+        elif kind == "frisson":
+            self._spawn("flocon", 2, 0.6)
+            if random.random() < 0.4:
+                QTimer.singleShot(1200, lambda: self._bulle_geste("Brrr…"))
+
+    def _bulle_geste(self, txt):
+        if self.bubble_text or self.fs_hidden or self.sleeping or self._talking(time.monotonic()):
+            return
+        self._bulle_seule = True
+        self.say(txt)
+
+    def _corps_pc(self, m):
+        """🌡️ Elle ressent ton PC : elle s'évente quand il chauffe, se tasse quand la mémoire est pleine."""
+        if not self.cfg.get("corps_pc", True) or not isinstance(m, dict) or self.fs_hidden or self.sleeping:
+            return
+        now = time.monotonic()
+        chaud = max(m.get("tcpu") or 0, m.get("tgpu") or 0)
+        if chaud >= 82 and now - self.__dict__.get("_chaud_m", -1e9) > 10 * 60 and not self.__dict__.get("activite"):
+            self._chaud_m = now
+            self.start_activite("eventail", silencieux=True, auto=True)
+            self._spawn("goutte", 2, 0.5)
+            if self.auto("chaleur") and not self.bubble_text:
+                self._bulle_geste(f"Pfiou, ça chauffe ici… ({int(chaud)} °C)")
+        if (m.get("ram") or 0) >= 93 and now - self.__dict__.get("_ecrasee_m", -1e9) > 15 * 60 and not self.react:
+            self._ecrasee_m = now
+            self.react = ("ecrasee", now)
+            if not self.bubble_text:
+                QTimer.singleShot(800, lambda: self._bulle_geste("Ouf… la mémoire est pleine, je suis toute serrée !"))
+
+    def _vivant_tick(self):
+        """Toutes les minutes : pensées, post-it, souvenirs du carnet, longue séance sans pause."""
+        if not vivante or GUEST:
+            return
+        mono = time.monotonic()
+        B = getattr(self, "brain", None)
+        present = B.present() if B else mono - self.last_interaction < 600
+        libre = (present and not self.fs_hidden and not self.sleeping and not self.bubble_text
+                 and not self._talking(mono) and not self.concentree() and not self.__dict__.get("_jeu_pc"))
+        # 💪 une longue séance sans pause
+        idle = self.__dict__.get("_idle_sys", mono - self._cursor[1])
+        if B is not None and present and idle < 120:
+            if not self.__dict__.get("_seance_m"):
+                self._seance_m = mono
+        elif idle > 5 * 60:
+            self._seance_m = None
+        sm = self.__dict__.get("_seance_m")
+        if sm and mono - sm > 80 * 60 and libre and B.cat not in ("video", "jeu", "appel") \
+                and mono - self.__dict__.get("_pause_dit", -1e9) > 80 * 60 and self.auto("pause"):
+            self._pause_dit = mono
+            self.react = ("etirement", mono)
+            self.happy_until = mono + 1.8
+            QTimer.singleShot(1500, lambda: self.say(random.choice([
+                "Ça fait plus d'une heure que tu es dessus sans pause… On s'étire ensemble ?",
+                "Petite pause ? Lève-toi, étire-toi, bois un peu d'eau. Je t'attends !",
+                "Tes yeux ont besoin de repos : regarde au loin quelques secondes."])))
+            return
+        if not libre:
+            return
+        # 📓 reparler de ce que tu as aimé (une fois par jour)
+        auj = datetime.date.today().isoformat()
+        if self.cfg.get("carnet_jour") != auj and mono - self.last_interaction < 10 * 60 and random.random() < 0.08 \
+                and self.auto("carnet"):
+            txt = vivante.rappel(self.cfg)
+            self.cfg["carnet_jour"] = auj
+            if txt:
+                self.say(txt)
+                return
+        # 📝 un post-it (une fois par jour au plus)
+        if self.cfg.get("postits", True) and self.cfg.get("postit_jour") != auj and random.random() < 0.02 \
+                and len(self.__dict__.get("_postits", [])) < 3 and self.auto("postit"):
+            self.cfg["postit_jour"] = auj
+            self.coller_postit()
+            return
+        # 💭 une pensée muette
+        if self.cfg.get("pensees", True) and mono - self.__dict__.get("_pensee_m", mono - 15 * 60) > \
+                self.__dict__.setdefault("_pensee_ecart", random.uniform(25, 50) * 60) and self.auto("pensees"):
+            self._pensee_m = mono
+            self._pensee_ecart = random.uniform(25, 55) * 60
+            n = datetime.datetime.now()
+            self._bulle_seule = True
+            ph = vivante.pensee(n.hour, n.month, B.cat if B else "", bool(self.music_playing))
+            self.say("💭 " + (i18n.tr(ph) if i18n else ph))
+
+    # ---------- 📝 post-it
+    def coller_postit(self, texte=None, icone=None, sauver=True, pos=None, couleur=None):
+        if not vivante:
+            return
+        if texte is None:
+            rappels = sorted([r for r in self.cfg.get("rappels", []) if isinstance(r, dict) and r.get("txt")
+                              and r.get("t", 0) - time.time() < 86400], key=lambda r: r["t"])
+            if rappels and random.random() < 0.5:
+                icone = "⏰"
+                texte = datetime.datetime.fromtimestamp(rappels[0]["t"]).strftime("%H:%M") + " — " + rappels[0]["txt"][:70]
+            else:
+                icone, texte = random.choice(vivante.MOTS_POSTIT)
+        lst = self.__dict__.setdefault("_postits", [])
+        if pos is None:
+            ecr = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+            x = max(ecr.left() + 20, min(self.x() - 200 - 30 * len(lst), ecr.right() - 210))
+            y = max(ecr.top() + 20, min(self.y() + 60 + 40 * len(lst), ecr.bottom() - 190))
+            pos = QPoint(int(x), int(y))
+        w = vivante.PostIt(texte, icone or "📝", couleur, pos, ferme=self._postit_bouge)
+        w.show()
+        lst.append(w)
+        if sauver:
+            self._postits_sauver()
+            self.happy_until = time.monotonic() + 1.5
+            self._bulle_geste("Je t'ai laissé un petit mot 📝")
+
+    def _postit_bouge(self, w, ferme):
+        lst = self.__dict__.setdefault("_postits", [])
+        if ferme and w in lst:
+            lst.remove(w)
+        self._postits_sauver()
+
+    def _postits_sauver(self):
+        self.cfg["postits_colles"] = [{"texte": w.texte, "icone": w.icone, "couleur": w.couleur.name(),
+                                       "x": w.x(), "y": w.y()} for w in self.__dict__.get("_postits", [])]
+        save_config(self.cfg)
+
+    def _postits_restaurer(self):
+        for d in (self.cfg.get("postits_colles") or [])[:3]:
+            try:
+                self.coller_postit(d["texte"], d.get("icone"), sauver=False, pos=QPoint(d["x"], d["y"]),
+                                   couleur=d.get("couleur"))
+            except Exception:
+                pass
+
+    def enlever_postits(self):
+        for w in list(self.__dict__.get("_postits", [])):
+            w.close()
+        self._postits = []
+        self._postits_sauver()
+
+    def montrer_carnet(self):
+        if vivante:
+            self._show_text("📓 Mon carnet", vivante.resume(self.cfg))
+            self.say("Voilà ce que j'ai noté de ce que tu aimes.")
 
     def _mood(self, delta):
         self.cfg["mood"] = max(0, min(100, self.cfg.get("mood", 70) + delta))
@@ -24387,6 +24658,10 @@ class Companion(QWidget):
             self._gestion_tick()
         except Exception:
             log_error("gestion")
+        try:
+            self._vivant_tick()
+        except Exception:
+            log_error("vivante")
         try:                                          # Ollama pas trouvé : on revérifie tout seul chaque minute
             if not self.ollama_ok and not self.ia_remote() and not self.__dict__.get("_ollama_cherche"):
                 self._ollama_cherche = True
@@ -26005,6 +26280,8 @@ class Companion(QWidget):
 
     def quit(self):
         self._sessions_fermer()
+        if extras:
+            extras.kwin_arreter()
         if docteur and self.__dict__.get("_boite_timer") and self._boite_timer.isActive():
             docteur.boite_fin()                         # 📼 arrêt normal : ce n'est pas un plantage
         self.cfg["pos"] = self.cfg.get("home_pos") if (self.perch_target and self.cfg.get("home_pos")) \
