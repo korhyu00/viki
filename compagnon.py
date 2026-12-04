@@ -17268,6 +17268,8 @@ class Companion(QWidget):
         return [str(v) for v in voice_files()]
 
     def open_look(self):
+        if self.vanim and self.vanim.get("rendu") is not None or (not apparence and self.list_outfits()):
+            return self.choisir_tenue()                 # personnage dessiné : ses tenues, pas des couleurs
         if not apparence:
             return self.say("Il me manque le fichier apparence.py.")
         w = getattr(self, "look_win", None)
@@ -17276,6 +17278,55 @@ class Companion(QWidget):
         w.show()
         w.raise_()
         w.activateWindow()
+
+    def choisir_tenue(self):
+        """👗 Une petite fenêtre avec un bouton par tenue (plus simple que le menu)."""
+        outfits = self.list_outfits()
+        if not outfits:
+            return self.say("Je n'ai qu'une tenue pour l'instant… Ajoute-m'en dans clic droit, Tenues !")
+        dlg = QDialog(None)
+        dlg.setWindowTitle(i18n.tr("👗 Ses tenues") if i18n else "👗 Ses tenues")
+        lay = QVBoxLayout(dlg)
+        cur = self.cfg.get("tenue", "auto")
+        quand = dict(TENUE_QUAND)
+        choix = [("auto", "✨ Automatique (selon l'heure et la saison)"), ("base", "👕 Tenue de base")] + \
+                [(o["_slug"], f"👗 {o.get('name', o['_slug'])}" + (f"  ({quand.get(o.get('quand'), '')})"
+                                                                     if o.get("quand") in quand else ""))
+                 for o in outfits]
+        for k, lab in choix:
+            b = QPushButton(i18n.tr(lab) if i18n else lab)
+            b.setCheckable(True)
+            b.setChecked(cur == k)
+            b.setMinimumHeight(38)
+            b.clicked.connect(lambda _=False, k2=k: (self.change_outfit(k2), dlg.accept()))
+            lay.addWidget(b)
+        dlg.exec()
+
+    def _tenue_command(self, ta):
+        """« mets ta tenue de Noël », « mets ton pyjama », « tenue suivante », « remets ta tenue normale »."""
+        outfits = self.list_outfits()
+        if not outfits or not re.search(r"tenue|pyjama|habit|costume|deguise|outfit|ropa", ta):
+            return False
+        if re.search(r"tenue suivante|autre tenue|change de tenue|next outfit|change (your )?outfit", ta):
+            QTimer.singleShot(0, self.next_outfit)
+            return True
+        if re.search(r"(tenue|habits?) (normale?|de base|habituelle?)|ta tenue d'?origine|normal outfit", ta):
+            self.change_outfit("base")
+            return True
+        if re.search(r"tenue auto|choisis (toi-?meme|ta tenue)|automatique", ta):
+            self.change_outfit("auto")
+            return True
+        if re.search(r"(quelles?|tes|liste des?) tenues|choisir (une|ta) tenue|tes habits", ta):
+            QTimer.singleShot(0, self.choisir_tenue)
+            return True
+        mots = {"noel": r"noel|christmas|navidad", "hiver": r"hiver|winter|invierno", "ete": r"\bete\b|summer|verano",
+                "pyjama": r"pyjama|pijama|pajamas|nuit", "halloween": r"halloween|sorciere|squelette|citrouille"}
+        for o in outfits:
+            m = mots.get(o["_slug"]) or re.escape(_sans_accents(o.get("name", o["_slug"]).lower()))
+            if re.search(m, ta) or re.search(re.escape(_sans_accents(o.get("name", "").lower())), ta):
+                self.change_outfit(o["_slug"])
+                return True
+        return False
 
     def _look_command(self, text, ta):
         if not apparence:
@@ -20407,6 +20458,8 @@ class Companion(QWidget):
                                   r"modele (?:d'ia|telecharge|gguf|safetensors))\b", ta):
             self.open_add_ai()
             self.say("Glisse le fichier de l'IA dans la fenêtre : je regarde à quoi elle sert et je l'installe.")
+            return True
+        if self._tenue_command(_sans_accents(ta)):
             return True
         if apparence and self._look_command(text, ta):
             return True
