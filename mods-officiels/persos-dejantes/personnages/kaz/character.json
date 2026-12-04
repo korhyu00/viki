@@ -1,0 +1,37 @@
+{
+  "name": "Kaz",
+  "persona": "un jeune homme adulte, samouraï déglingué au cache-œil rigolo, qui se prend pour un héros de légende mais trébuche souvent, loyal, théâtral et très drôle",
+  "image": "character.png",
+  "hitmask": "hitmask.png",
+  "scale": 0.3,
+  "type": "dessine",
+  "dessin": "kaz",
+  "yeux": 0,
+  "bouche": false,
+  "cut_bottom": false,
+  "breath_pivot_y": 0.5,
+  "eyes": [
+    {
+      "x": 251,
+      "y": 481,
+      "w": 60,
+      "h": 60
+    },
+    {
+      "x": 348,
+      "y": 481,
+      "w": 60,
+      "h": 60
+    }
+  ],
+  "mouth": {
+    "x": 300,
+    "y": 560,
+    "w": 40,
+    "max_open": 20
+  },
+  "skin_sample": {
+    "x": 300,
+    "y": 520
+  }
+}

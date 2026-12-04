@@ -301,10 +301,6 @@ try:
 except Exception:
     docteur = None
 try:
-    import persos_dessines              # 🎨 personnages dessinés en code (Vesper, Ash…)
-except Exception:
-    persos_dessines = None
-try:
     import vivante                      # 🌱 pensées, post-it, tempo de la musique, carnet
 except Exception:
     vivante = None
@@ -6234,8 +6230,6 @@ class Companion(QWidget):
         if t is not None:
             t.stop()
         fab = mods.type_personnage(self.char.get("type")) if mods else None
-        if self.char.get("type") == "dessine" and persos_dessines:     # dessiné en code, image par image
-            fab = lambda d, f: persos_dessines.Rendu(self, d, f)
         if fab is not None:                           # un genre de personnage ajouté par une extension
             try:
                 rendu = fab(img_dir, self.char)
