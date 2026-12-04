@@ -248,4 +248,107 @@ class Pepin(Dejante):
         forme(p, r, C("#f39aa0"), 0)
 
 
-NOUVEAUX = {"moka": Moka, "volt": Volt, "pepin": Pepin}
+# =========================================================== VIKI : la compagne, version dessinée
+class VikiManga(Dejante):
+    nom = "Viki"
+    arme_defaut = "katana"
+    peau, peau_ombre = C("#fbe3d6"), C("#e9bba6")
+    iris = (C("#e8902a"), C("#e8902a"))
+    LAV, LAV_O = C("#b3a6e0"), C("#8d7cc6")
+    tenues = {"": {"manche": C("#efe6d4"), "poignet": C("#e2d6bf"), "jambe": C("#3b2c27"), "rayure": None,
+                   "botte": C("#7a4a2e"), "botte_h": 130, "boucle": None}}
+
+    def derriere(self, p, A, T, e, now):
+        """Les longs cheveux lavande ondulés, qui bougent un peu."""
+        P = self.pose
+        p.save()
+        p.translate(A["tete"])
+        p.rotate(-(P["corps"] + P["tete"]))
+        sw = 8 * math.sin(now * 1.6)
+        dos = lisse([pt(-140, -90), pt(0, -200), pt(140, -90), pt(160, 60), pt(190 + sw, 200), pt(170 + sw, 330),
+                     pt(120, 300), pt(80, 360 + sw), pt(0, 250), pt(-80, 360 - sw), pt(-120, 300), pt(-170 - sw, 330),
+                     pt(-190 - sw, 200), pt(-160, 60)], True, 0.2)
+        forme(p, dos, self.LAV)
+        stylo(p, 5, self.LAV_O)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for s in (-1, 1):                                       # les ondulations
+            p.drawArc(QRectF(s * 150 - 40, 140, 80, 120), (90 if s < 0 else -90) * 16, 160 * 16)
+        p.restore()
+
+    def torse(self, p, A, T):
+        cou, b = A["cou"], A["bassin"]
+        eg, ed = A["ep_g"], A["ep_d"]
+        forme(p, capsule(QPointF(cou.x(), cou.y() - 40), QPointF(cou.x(), cou.y() + 20), 46, 50), self.peau)
+        # le gros pull crème torsadé, ample
+        pull = lisse([QPointF(eg.x() + 4, eg.y() - 10), QPointF(ed.x() - 4, ed.y() - 10), QPointF(ed.x() + 4, ed.y() + 150),
+                      QPointF(b.x() + 116, b.y() - 70), QPointF(b.x() - 116, b.y() - 70), QPointF(eg.x() - 4, eg.y() + 150)],
+                     True, 0.15)
+        forme(p, pull, T["manche"])
+        p.save()
+        p.setClipPath(pull)
+        stylo(p, 4, C("#d9ccb2"))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for x in (-70, 70):                                     # les torsades
+            for i in range(7):
+                y = cou.y() + 60 + i * 34
+                p.drawArc(QRectF(cou.x() + x - 18, y, 36, 34), 30 * 16, 120 * 16)
+                p.drawArc(QRectF(cou.x() + x - 18, y, 36, 34), 210 * 16, 120 * 16)
+        p.restore()
+        # col en V sage, bordé de côtes
+        v = poly([QPointF(cou.x() - 40, cou.y() + 4), QPointF(cou.x() + 40, cou.y() + 4), QPointF(cou.x(), cou.y() + 70)])
+        forme(p, v, self.peau, 5)
+        stylo(p, 12, C("#e2d6bf"))
+        p.drawLine(QPointF(cou.x() - 44, cou.y() + 2), QPointF(cou.x(), cou.y() + 76))
+        p.drawLine(QPointF(cou.x() + 44, cou.y() + 2), QPointF(cou.x(), cou.y() + 76))
+        # la jupe plissée bleu marine, ceinture à deux boutons dorés
+        jupe = lisse([QPointF(b.x() - 110, b.y() - 80), QPointF(b.x() + 110, b.y() - 80), QPointF(b.x() + 170, b.y() + 130),
+                      QPointF(b.x() - 170, b.y() + 130)], True, 0.06)
+        forme(p, jupe, C("#26305a"))
+        stylo(p, 4, C("#151b3a"))
+        for i in range(-3, 4):
+            p.drawLine(QPointF(b.x() + i * 30, b.y() - 40), QPointF(b.x() + i * 48, b.y() + 126))
+        ceint = QPainterPath()
+        ceint.addRoundedRect(QRectF(b.x() - 114, b.y() - 92, 228, 40), 10, 10)
+        forme(p, ceint, C("#26305a"), 5)
+        for s in (-1, 1):
+            bt = QPainterPath()
+            bt.addEllipse(QPointF(b.x() + s * 40, b.y() - 72), 9, 9)
+            forme(p, bt, C("#c9a24a"), 3)
+
+    def pied(self, p, A, c, T):
+        Dejante.pied(self, p, A, c, T)
+        pied = A["pied_" + c]                                   # les lacets des bottines
+        stylo(p, 4, C("#e8d6b8"))
+        for i in range(3):
+            y = pied.y() - 30 - i * 26
+            p.drawLine(QPointF(pied.x() - 16, y), QPointF(pied.x() + 16, y - 12))
+            p.drawLine(QPointF(pied.x() + 16, y), QPointF(pied.x() - 16, y - 12))
+
+    def cheveux(self, p, tx, now, T):
+        frange = lisse([pt(-134, -70), pt(-100, -178), pt(0, -204), pt(110, -170), pt(136, -60), pt(132, 60),
+                        pt(104, -40), pt(80, -100), pt(40, -60), pt(20, -120), pt(-30, -70), pt(-60, -126),
+                        pt(-100, -50), pt(-128, 70)], True, 0.16)
+        forme(p, frange, self.LAV)
+        stylo(p, 6, QColor(255, 255, 255, 160))
+        p.drawArc(QRectF(-80, -190, 130, 60), 30 * 16, 70 * 16)
+        # les deux barrettes dorées
+        for i in range(2):
+            p.save()
+            p.translate(84 + i * 18, -110 + i * 6)
+            p.rotate(-35)
+            bar = QPainterPath()
+            bar.addRoundedRect(QRectF(-30, -6, 60, 12), 6, 6)
+            forme(p, bar, C("#d8b25a"), 4)
+            p.restore()
+
+    def croc(self, p, q):                                       # pas de croc : c'est Viki !
+        pass
+
+    def details_visage(self, p, v, tx, e):
+        stylo(p, 3, C("#f0a49a"))                               # un léger rose aux joues, toujours
+        for s in (-1, 1):
+            p.drawLine(pt(s * 76 + tx - 8, 70), pt(s * 76 + tx - 14, 80))
+            p.drawLine(pt(s * 76 + tx + 4, 70), pt(s * 76 + tx - 2, 80))
+
+
+NOUVEAUX = {"moka": Moka, "volt": Volt, "pepin": Pepin, "viki": VikiManga}
