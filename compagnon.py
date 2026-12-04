@@ -301,6 +301,10 @@ try:
 except Exception:
     docteur = None
 try:
+    import persos_dessines              # 🎨 personnages dessinés en code (Vesper, Ash…)
+except Exception:
+    persos_dessines = None
+try:
     import vivante                      # 🌱 pensées, post-it, tempo de la musique, carnet
 except Exception:
     vivante = None
@@ -6230,14 +6234,16 @@ class Companion(QWidget):
         if t is not None:
             t.stop()
         fab = mods.type_personnage(self.char.get("type")) if mods else None
+        if self.char.get("type") == "dessine" and persos_dessines:     # dessiné en code, image par image
+            fab = lambda d, f: persos_dessines.Rendu(self, d, f)
         if fab is not None:                           # un genre de personnage ajouté par une extension
             try:
-                self.vanim = {"rendu": fab(img_dir, self.char), "fps": 12.0, "parle": [], "fps_parle": 12.0,
-                              "repos": []}
+                rendu = fab(img_dir, self.char)
+                self.vanim = {"rendu": rendu, "fps": 12.0, "parle": [], "fps_parle": 12.0, "repos": []}
                 if t is None:
                     t = self.__dict__["_anim_timer"] = QTimer(self)
                     t.timeout.connect(self._anim_tick)
-                t.start(83)
+                t.start(int(1000 / max(4.0, min(30.0, float(getattr(rendu, "fps", 12))))))
             except Exception:
                 log_error("Personnage d'une extension")
                 self.vanim = None
@@ -6264,7 +6270,8 @@ class Companion(QWidget):
             self.vanim = None
 
     def _anim_tick(self):
-        if self.vanim and self.isVisible() and not self.sleeping:
+        if self.vanim and self.isVisible() and (not self.sleeping or (     # dessinée : elle respire en dormant
+                self.vanim.get("rendu") is not None and int(time.monotonic() * 8) % 3 == 0)):
             self.update()
 
     def _anim_frame(self):
@@ -7886,7 +7893,8 @@ class Companion(QWidget):
             p.translate(piv)
             p.rotate(head_ang)
             p.translate(-piv)
-        if not getattr(self, "l2d", None):         # Live2D : yeux et bouche dessinés par le modèle
+        rendu_ = (self.vanim or {}).get("rendu") if self.vanim else None
+        if not getattr(self, "l2d", None) and not getattr(rendu_, "visage", False):  # (sinon : son propre visage)
             expr = self._expr_now
             if not expr:
                 self._draw_irises(p)
@@ -7925,8 +7933,8 @@ class Companion(QWidget):
                 act = self.__dict__.get("activite")
                 bo = copine.bouche_ouverte(act, now - act["debut_m"]) if act and copine and not talking else 0.0
                 self._draw_mouth(p, max(bo, self._mouth_open(now)))
-        if self.fete and self.cfg.get("fetes", True) and not (self.char.get("kawaii") and self.fete in
-                                                              ("noel", "halloween") and self.outfit):
+        if self.fete and self.cfg.get("fetes", True) and not getattr(rendu_, "visage", False) and \
+                not (self.char.get("kawaii") and self.fete in ("noel", "halloween") and self.outfit):
             e = self.char["eyes"]
             extras.draw_fete(p, self.fete, (e[0]["x"] + e[1]["x"]) / 2, (e[0]["y"] + e[1]["y"]) / 2,
                              self.eye_dist, t)
