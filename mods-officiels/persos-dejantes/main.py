@@ -40,15 +40,22 @@ TENUES = [("hiver", "Tenue d'hiver", "hiver"), ("noel", "Tenue de Noël", "noel"
           ("ete", "Tenue d'été", "ete"), ("halloween", "Costume d'Halloween", "halloween")]
 
 
+def _sauver(img, chemin):
+    """Le masque d'abord, l'image ensuite, chacun écrit à côté puis renommé : Viki ne voit jamais un fichier à moitié écrit."""
+    import os
+    for f in ("hitmask.png", "character.png"):
+        tmp = chemin / (f + ".tmp.png")
+        img.save(str(tmp))
+        os.replace(str(tmp), str(chemin / f))
+
+
 def _images(B, tous, a_faire):
     """Dessine les images fixes qui manquent (une par une, sans bloquer Viki)."""
     if not a_faire:
         return
     nom, tenue, chemin = a_faire.pop(0)
     try:
-        img = B.image_fixe(nom, tenue, (600, 1500), classes=tous)
-        img.save(str(chemin / "character.png"))
-        img.save(str(chemin / "hitmask.png"))
+        _sauver(B.image_fixe(nom, tenue, (600, 1500), classes=tous), chemin)
     except Exception:
         pass
     QTimer.singleShot(30, lambda: _images(B, tous, a_faire))
@@ -69,9 +76,7 @@ def _preparer(B, tous):
     # l'image de base d'abord (la galerie en a besoin), les tenues ensuite
     a_faire.sort(key=lambda x: x[1] != "")
     for nom, tenue, chemin in [x for x in a_faire if x[1] == ""]:
-        img = B.image_fixe(nom, "", (600, 1500), classes=tous)
-        img.save(str(chemin / "character.png"))
-        img.save(str(chemin / "hitmask.png"))
+        _sauver(B.image_fixe(nom, "", (600, 1500), classes=tous), chemin)
     _images(B, tous, [x for x in a_faire if x[1] != ""])
 
 

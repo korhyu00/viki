@@ -1670,6 +1670,8 @@ def solid_alpha(img):
     """Copie où tout pixel un peu visible (alpha > 10) devient opaque.
     Sert au masque de clic et au recadrage : les mèches fines et bords flous
     ne sont plus coupés (le seuil par défaut de Qt est 50 %)."""
+    if img.isNull():
+        return QImage(img)
     im = img.convertToFormat(QImage.Format.Format_ARGB32)
     n = im.sizeInBytes()
     data = bytes(im.constBits().asstring(n)).translate(_SOLID)   # les couleurs n'importent pas
@@ -6290,7 +6292,13 @@ class Companion(QWidget):
         if not (cdir / "character.json").exists():
             cdir = ASSETS_DIR
         self.char_dir = cdir
-        self.char = json.loads((cdir / "character.json").read_text(encoding="utf-8", errors="replace"))
+        try:
+            self.char = json.loads((cdir / "character.json").read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            log_error("fiche du personnage illisible")
+            cdir = self.char_dir = ASSETS_DIR
+            self.cfg["character_dir"] = str(ASSETS_DIR)
+            self.char = json.loads((cdir / "character.json").read_text(encoding="utf-8", errors="replace"))
         self.char_base = dict(self.char)
         img_dir = cdir
         self.outfit = self._pick_outfit()
@@ -6301,6 +6309,15 @@ class Companion(QWidget):
                     self.char[k] = o[k]
             img_dir = Path(o["_dir"])
         self.src = QPixmap(str(img_dir / self.char["image"]))
+        if self.src.isNull() and self.outfit:     # tenue illisible : on garde la tenue de base
+            self.outfit, self.char, img_dir = None, dict(self.char_base), cdir
+            self.src = QPixmap(str(img_dir / self.char["image"]))
+        if self.src.isNull() and cdir != ASSETS_DIR:
+            # personnage illisible (image manquante, mod retiré…) : on revient à Viki plutôt que de planter
+            log_error("personnage illisible", RuntimeError(str(cdir)))
+            self.cfg["character_dir"] = str(ASSETS_DIR)
+            self._perso_casse = str(cdir)
+            return self._load_character()
         self._src_size0 = (self.src.width(), self.src.height())
         self.geo = None
         hit_q = None
@@ -6320,6 +6337,8 @@ class Companion(QWidget):
                 log_error("apparence")
         self.hit_src = QPixmap.fromImage(hit_q) if (self.geo and hit_q is not None) else \
             QPixmap(str(img_dir / self.char.get("hitmask", self.char["image"])))
+        if self.hit_src.isNull():
+            self.hit_src = self.src
         self.__dict__.pop("_src_img", None)
         img = self.src.toImage()
         sk = self.char.get("skin_sample")
@@ -7162,6 +7181,8 @@ class Companion(QWidget):
                 try:
                     o = json.loads((d / "tenue.json").read_text(encoding="utf-8", errors="replace"))
                     o["_dir"], o["_slug"] = str(d), d.name
+                    if not (d / o.get("image", "character.png")).is_file():
+                        continue                      # image pas (encore) prête : on ne la propose pas
                     out.append(o)
                 except Exception:
                     pass
@@ -9723,6 +9744,13 @@ class Companion(QWidget):
     def _mods_code_demarrer(self):
         try:
             mods.demarrer(self)
+            # un personnage dessiné par un mod : son type n'existait pas encore au démarrage -> on le recharge
+            if (self.char.get("type") and mods.type_personnage(self.char.get("type"))
+                    and not (getattr(self, "vanim", None) or {}).get("rendu")):
+                try:
+                    self.switch_character(Path(self.char_dir), greet=False)
+                except Exception:
+                    log_error("personnage du mod")
             if mods.ronds(self.cfg) or mods.menus():
                 self._rebuild_menus()
                 rb = self.__dict__.get("ronds_bar")
