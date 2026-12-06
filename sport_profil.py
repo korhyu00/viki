@@ -57,7 +57,8 @@ STYLES = {
     "viki": dict(peau="#fbe3d6", haut="#efe6d4", haut2="#e2d6bf", bas="#26305a", jambe="#3b2c27", chaussure="#7a4a2e",
                  cheveux="#b3a6e0", cheveux2="#8d7cc6", oeil="#e8902a", jupe=True),
     "brasier": dict(peau="#e9b48c", haut="#178a8a", haut2="#0f5f60", bas="#1b1e2b", jambe="#1b1e2b", chaussure="#e8e2d4",
-                    cheveux="#dfe3ee", cheveux2="#aab3cc", oeil="#3fd0ff", jupe=False, ceinture="#111111", bandeau="#d7263d"),
+                    cheveux="#dfe3ee", cheveux2="#aab3cc", oeil="#3fd0ff", jupe=False, ceinture="#111111", bandeau="#d7263d",
+                    sportif=True),
 }
 
 
@@ -104,14 +105,29 @@ def dessiner(p, nom, A, effort=0.0, dos=False):
     def pt(av, haut):
         return QPointF(t.x() + fx * av + ux * haut, t.y() + fy * av + uy * haut)
 
+    fort = S.get("sportif", False)
+
     def membre_jambe(c, k):
-        segment(p, A["bassin"], A["genou_" + c], 40, sombre(S["jambe"] if S["jupe"] else S["bas"], k))
+        segment(p, A["bassin"], A["genou_" + c], 50 if fort else 40, sombre(S["jambe"] if S["jupe"] else S["bas"], k))
+        if fort:                                            # le mollet
+            g, ch = A["genou_" + c], A["cheville_" + c]
+            mo = QPointF(g.x() + (ch.x() - g.x()) * 0.3, g.y() + (ch.y() - g.y()) * 0.3)
+            segment(p, g, mo, 40, sombre(S["jambe"], k))
         segment(p, A["genou_" + c], A["cheville_" + c], 32, sombre(S["jambe"], k))
         segment(p, A["cheville_" + c], A["orteil_" + c], 26, sombre(S["chaussure"], k))
 
     def membre_bras(c, k):
-        segment(p, A["epaule"], A["coude_" + c], 30, sombre(S["haut"], k))
-        segment(p, A["coude_" + c], A["main_" + c], 26, sombre(S["haut"], k))
+        if fort:                                            # bras nus et musclés, poignet de force rouge
+            ep, co, mn = A["epaule"], A["coude_" + c], A["main_" + c]
+            mi = QPointF(ep.x() + (co.x() - ep.x()) * 0.5, ep.y() + (co.y() - ep.y()) * 0.5)
+            segment(p, co, mn, 31, sombre(S["peau"], k))
+            segment(p, mi, co, 38, sombre(S["peau"], k))
+            segment(p, ep, mi, 46, sombre(S["peau"], k))            # épaule et biceps, d'un seul trait épais
+            po = QPointF(mn.x() + (co.x() - mn.x()) * 0.18, mn.y() + (co.y() - mn.y()) * 0.18)
+            segment(p, po, mn, 33, sombre(QColor(S["bandeau"]), k))
+        else:
+            segment(p, A["epaule"], A["coude_" + c], 30, sombre(S["haut"], k))
+            segment(p, A["coude_" + c], A["main_" + c], 26, sombre(S["haut"], k))
         m = QPainterPath(); m.addEllipse(A["main_" + c], 25, 25)
         remplir(p, m, sombre(S["peau"], k))
 
@@ -131,10 +147,23 @@ def dessiner(p, nom, A, effort=0.0, dos=False):
     # tronc : une forme pleine, un peu plus large aux épaules
     b, ep = A["bassin"], A["epaule"]
     n = tra + 90
-    tr = QPolygonF([P(b, n, 66), P(ep, n, 72), P(P(ep, tra, 18), n, 54), P(P(ep, tra, 18), n + 180, 54), P(ep, n + 180, 72),
-                    P(b, n + 180, 66)])
-    pa = QPainterPath(); pa.addPolygon(tr); pa.closeSubpath()
-    remplir(p, pa, S["haut"])
+    if fort:                                                 # buste en V : torse bombé, dos large, taille fine
+        tr = QPolygonF([P(b, n, 58), P(P(ep, tra, -110), n, 96), P(P(ep, tra, -30), n, 100), P(P(ep, tra, 20), n, 70),
+                        P(P(ep, tra, 20), n + 180, 70), P(P(ep, tra, -40), n + 180, 98), P(b, n + 180, 62)])
+        pa = QPainterPath(); pa.addPolygon(tr); pa.closeSubpath()
+        remplir(p, pa, S["peau"])
+        gi = QPolygonF([P(b, n, 34), P(P(ep, tra, -110), n, 18), P(P(ep, tra, 8), n, 8), P(P(ep, tra, 20), n + 180, 70),
+                        P(P(ep, tra, -40), n + 180, 98), P(b, n + 180, 62)])
+        pg = QPainterPath(); pg.addPolygon(gi); pg.closeSubpath()
+        remplir(p, pg, S["haut"])
+        p.setPen(QPen(sombre(S["peau"], 0.75), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawLine(P(P(ep, tra, -120), n, 80), P(P(ep, tra, -116), n, 94))      # le bas du pectoral
+    else:
+        tr = QPolygonF([P(b, n, 66), P(ep, n, 72), P(P(ep, tra, 18), n, 54), P(P(ep, tra, 18), n + 180, 54), P(ep, n + 180, 72),
+                        P(b, n + 180, 66)])
+        pa = QPainterPath(); pa.addPolygon(tr); pa.closeSubpath()
+        remplir(p, pa, S["haut"])
     if S["jupe"]:
         u = P(b, tra, 70)
         j = QPainterPath()
@@ -148,7 +177,7 @@ def dessiner(p, nom, A, effort=0.0, dos=False):
         c.closeSubpath()
         remplir(p, c, S["ceinture"], 5)
     membre_jambe("p", 1.0)
-    segment(p, ep, cou, 26, S["peau"])
+    segment(p, ep, cou, 36 if fort else 26, S["peau"])
     # tête de profil
     tete = QPainterPath(); tete.addEllipse(t, R, R * 1.04)
     remplir(p, tete, S["peau"])

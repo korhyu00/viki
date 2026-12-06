@@ -1475,7 +1475,104 @@ class Brasier(Dejante):
             forme(p, ruban, C("#d7263d"))
         p.restore()
 
+    # ---- une carrure de sportif : épaules larges, taille fine, bras et cuisses musclés
+    def articulations(self):
+        A = super().articulations()
+        cou = A["cou"]
+        for c, s in (("g", -1), ("d", 1)):                 # épaules plus larges : les bras suivent
+            ep = A["ep_" + c]
+            dx = s * 34
+            A["ep_" + c] = QPointF(ep.x() + dx, ep.y() + 6)
+            for k in ("coude_", "main_"):
+                q = A[k + c]
+                A[k + c] = QPointF(q.x() + dx, q.y() + 6)
+        A["cou"] = cou
+        return A
+
+    def bras(self, p, A, cote, manche, poignet=None, main=None, longue=True, ombre_c=None):
+        ep, coude, m = A["ep_" + cote], A["coude_" + cote], A["main_" + cote]
+        s = -1 if cote == "g" else 1
+        self.main(p, m, A["ang_main_" + cote], main)
+        avant = capsule(coude, m, 70, 52)
+        mi = QPointF(lerp(ep.x(), coude.x(), 0.45), lerp(ep.y(), coude.y(), 0.45))
+        dx, dy = coude.x() - ep.x(), coude.y() - ep.y()
+        n = math.hypot(dx, dy) or 1
+        nx, ny = -dy / n, dx / n                               # perpendiculaire au bras
+        if nx * s < 0:
+            nx, ny = -nx, -ny
+        biceps = QPainterPath()
+        biceps.addEllipse(QPointF(mi.x() + nx * 14, mi.y() + ny * 14), 50, 50)
+        haut = capsule(ep, coude, 92, 70).united(biceps)
+        forme(p, haut.united(avant), self.peau)
+        stylo(p, 5, self.peau_ombre.darker(130))                # le relief du biceps et de l'avant-bras
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        c1 = QPointF(lerp(ep.x(), coude.x(), 0.25) + nx * 30, lerp(ep.y(), coude.y(), 0.25) + ny * 30)
+        c2 = QPointF(lerp(ep.x(), coude.x(), 0.8) + nx * 22, lerp(ep.y(), coude.y(), 0.8) + ny * 22)
+        q = QPainterPath(c1)
+        q.quadTo(QPointF(mi.x() - nx * 6, mi.y() - ny * 6), c2)
+        p.drawPath(q)
+        delt = QPainterPath()                                   # l'épaule ronde (deltoïde)
+        delt.addEllipse(QPointF(ep.x() + s * 4, ep.y() + 22), 52, 50)
+        forme(p, delt, self.peau)
+        stylo(p, 5, self.peau_ombre.darker(130))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        pg = ang_pt(m, A["ang_main_" + cote] + 180, 26)        # le poignet de force
+        forme(p, capsule(pg, ang_pt(pg, A["ang_main_" + cote], 14), 60, 58), C("#d7263d"), 5)
+
+    def jambe(self, p, A, cote, couleur, rayure=None, short=None):
+        h, g, pied = A["hanche_" + cote], A["genou_" + cote], A["pied_" + cote]
+        mollet = QPointF(lerp(g.x(), pied.x(), 0.3), lerp(g.y(), pied.y(), 0.3))
+        forme(p, capsule(h, g, 106, 70).united(capsule(g, mollet, 70, 74)).united(capsule(mollet, pied, 74, 46)), couleur)
+
     def torse(self, p, A, T):
+        cou, b = A["cou"], A["bassin"]
+        eg, ed = A["ep_g"], A["ep_d"]
+        # cou épais et trapèzes
+        forme(p, capsule(QPointF(cou.x(), cou.y() - 40), QPointF(cou.x(), cou.y() + 30), 70, 80), self.peau)
+        trap = lisse([QPointF(cou.x() - 40, cou.y() - 6), QPointF(eg.x() + 10, eg.y() - 4), QPointF(eg.x() + 30, eg.y() + 40),
+                      QPointF(ed.x() - 30, ed.y() + 40), QPointF(ed.x() - 10, ed.y() - 4), QPointF(cou.x() + 40, cou.y() - 6)], True, 0.2)
+        forme(p, trap, self.peau)
+        # le buste en V : large aux épaules, fin à la taille (débardeur de gi ouvert)
+        buste = lisse([QPointF(eg.x() + 4, eg.y() + 10), QPointF(ed.x() - 4, ed.y() + 10), QPointF(ed.x() + 4, ed.y() + 150),
+                       QPointF(b.x() + 104, b.y() - 30), QPointF(b.x() - 104, b.y() - 30), QPointF(eg.x() - 4, eg.y() + 150)], True, 0.12)
+        forme(p, buste, self.peau)
+        # pectoraux et abdos
+        stylo(p, 6, self.peau_ombre.darker(135))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        y0 = cou.y() + 100
+        for s in (-1, 1):
+            pec = QPainterPath(QPointF(cou.x() + s * 8, y0 - 40))
+            pec.cubicTo(QPointF(cou.x() + s * 30, y0 + 40), QPointF(cou.x() + s * 110, y0 + 46), QPointF(cou.x() + s * 150, y0 - 6))
+            p.drawPath(pec)
+        p.drawLine(QPointF(cou.x(), y0 + 40), QPointF(cou.x(), b.y() - 80))
+        stylo(p, 5, self.peau_ombre.darker(125))
+        for k in range(3):
+            yy = y0 + 80 + k * 52
+            for s in (-1, 1):
+                p.drawLine(QPointF(cou.x() + s * 10, yy), QPointF(cou.x() + s * 46, yy - 4))
+        # le gi sans manches, croisé et ouvert en V sur le torse
+        for s, e in ((-1, eg), (1, ed)):
+            pan = lisse([QPointF(e.x() - s * 34, e.y() - 2), QPointF(cou.x() + s * 58, cou.y() + 2),
+                         QPointF(cou.x() + s * 70, y0 + 60), QPointF(cou.x() + s * 30, y0 + 210), QPointF(b.x() + s * 36, b.y() - 30),
+                         QPointF(b.x() + s * 106, b.y() - 30), QPointF(e.x() + s * 2, e.y() + 150)], True, 0.08)
+            forme(p, pan, self.GI)
+            stylo(p, 12, self.GI_O)
+            q = QPainterPath(QPointF(cou.x() + s * 60, cou.y() + 8))
+            q.quadTo(QPointF(cou.x() + s * 76, y0 + 70), QPointF(cou.x() + s * 32, y0 + 204))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(q)
+        ceint = QPainterPath()
+        ceint.addRoundedRect(QRectF(b.x() - 112, b.y() - 64, 224, 40), 10, 10)
+        forme(p, ceint, C("#111111"), 5)
+        for s in (-1, 1):                                            # les pans de la ceinture
+            pan = poly([QPointF(b.x() + s * 10, b.y() - 34), QPointF(b.x() + s * 40, b.y() + 60), QPointF(b.x() + s * 66, b.y() + 52),
+                        QPointF(b.x() + s * 30, b.y() - 34)])
+            forme(p, pan, C("#111111"), 4)
+        pant = lisse([QPointF(b.x() - 112, b.y() - 30), QPointF(b.x() + 112, b.y() - 30), QPointF(b.x() + 124, b.y() + 60),
+                      QPointF(b.x() - 124, b.y() + 60)], True, 0.1)
+        forme(p, pant, C("#1b1e2b"))
+
+    def _torse_ancien(self, p, A, T):
         cou, b = A["cou"], A["bassin"]
         eg, ed = A["ep_g"], A["ep_d"]
         forme(p, capsule(QPointF(cou.x(), cou.y() - 40), QPointF(cou.x(), cou.y() + 20), 54, 58), self.peau)
