@@ -158,6 +158,36 @@ EXOS.update({
                    conseils=["Le genou monte à hauteur de hanche.", "Reste léger sur l'avant du pied.",
                              "Trop intense ? Marche sur place en montant les genoux."]),
 })
+EXOS.update({
+    "crunch_inverse": dict(_P, nom="Crunch inversé", tempo=(1.6, 0.4, 2.0, 0.4),
+                           conseils=["Le bas du dos reste collé au sol.", "On décolle juste un peu le bassin, sans élan.",
+                                     "Les pieds ne retouchent pas le sol entre deux répétitions."]),
+    "crunch_croise": dict(_P, nom="Crunch croisé", tempo=(1.4, 0.4, 1.6, 0.4), cotes=True,
+                          conseils=["Mains aux tempes : on ne tire jamais sur la nuque.", "Le genou vient vers le coude opposé.",
+                                    "Souffle en montant, le buste se lève à peine."]),
+    "mountain": dict(_P, nom="Mountain climber", tempo=(0.45, 0.0, 0.45, 0.0), duree=True,
+                     conseils=["Mains bien à plat, bras tendus sous les épaules.", "Les hanches ne se balancent pas.",
+                               "Trop intense ? Ralentis, un genou après l'autre."]),
+    "planche_cote": dict(_P, nom="Gainage latéral", tempo=(2.0, 0.0, 2.0, 0.0), duree=True, cotes=True,
+                         conseils=["Le coude sous l'épaule, le corps bien aligné.", "Les hanches ne tombent pas.",
+                                   "Trop dur ? Pose le genou du dessous au sol."]),
+    "squat_bras": dict(_P, nom="Squat bras levés", tempo=(2.0, 0.4, 2.0, 0.6),
+                       conseils=["Les bras restent dans le prolongement du buste.", "Le regard reste droit devant.",
+                                 "Descends seulement tant que les talons restent au sol."]),
+    "hip_thrust": dict(_P, nom="Hip thrust (dos sur le canapé)", tempo=(1.6, 1.0, 2.0, 0.6),
+                       conseils=["Le haut du dos sur le bord du canapé ou d'un banc stable.", "Monte jusqu'à l'horizontale, pas plus.",
+                                 "Serre les fessiers en haut, le menton rentré."]),
+    "couche_sol": dict(_P, nom="Développé au sol (haltères)", tempo=(2.0, 0.3, 1.6, 0.6),
+                       conseils=["Allongé, genoux pliés, pieds au sol.", "Les coudes touchent doucement le sol en bas.",
+                                 "Pousse vers le plafond sans verrouiller les coudes."]),
+    "fente_sautee": dict(_P, nom="Fentes sautées", tempo=(0.8, 0.0, 0.8, 0.0), duree=True,
+                         conseils=["L'équilibre d'abord, la profondeur ensuite.", "Atterris en douceur, genoux souples.",
+                                   "Trop intense ? Fais des fentes alternées sans sauter."]),
+    "burpee": dict(_P, nom="Burpee", tempo=(1.5, 0.0, 1.5, 0.0), duree=True,
+                   conseils=["Marque une petite pause en planche, le dos droit.", "Respire au rythme du mouvement.",
+                             "Trop intense ? Recule les pieds un par un et ne saute pas."]),
+})
+EXOS["press_halteres"] = dict(EXOS["press_bouteilles"], nom="Développé épaules (haltères)", materiel="halteres")
 EXOS["rowing"]["materiel_txt"] = EXOS["couche"]["materiel_txt"] = "banc+halteres"
 
 # ce que chaque exercice fait travailler
@@ -184,6 +214,16 @@ MUSCLES = {
     "genoux": "cœur et souffle, cuisses, abdos",
     "jumping": "cœur et souffle, mollets, épaules",
     "etirement": "côtés du tronc, souplesse",
+    "crunch_inverse": "bas des abdos",
+    "crunch_croise": "abdos, obliques (les côtés)",
+    "mountain": "cœur et souffle, abdos, épaules",
+    "planche_cote": "obliques (les côtés), épaules, fessiers",
+    "squat_bras": "cuisses, fessiers, épaules, haut du dos",
+    "hip_thrust": "fessiers, arrière des cuisses",
+    "couche_sol": "pectoraux, triceps, avant des épaules",
+    "fente_sautee": "cœur et souffle, cuisses, fessiers",
+    "burpee": "corps entier, cœur et souffle",
+    "press_halteres": "épaules (deltoïdes), triceps",
 }
 # à quoi sert chaque zone dans la vie de tous les jours
 ZONE_INFO = {
@@ -204,19 +244,28 @@ ZONES = {
     "bras": "Bras", "abdos": "Abdos & gainage", "cardio": "Cardio doux", "tout": "Corps entier",
 }
 N_NIV = {"doux": 0, "normal": 1, "costaud": 2}
+# lieux : « maison » (sans matériel ou presque), « maisonH » (à la maison avec des haltères), « salle »
 CATALOGUE = {
-    "jambes": [("squat_chaise", "maison", 0, 0), ("squat", "maison salle", 1, 2), ("goblet", "salle", 1, 2),
-               ("fente", "maison salle", 1, 2), ("fente_cote", "maison salle", 0, 2)],
-    "fessiers": [("pont", "maison salle", 0, 2), ("rdl", "salle", 1, 2), ("fente_cote", "maison salle", 0, 2),
-                 ("squat", "maison salle", 1, 2)],
-    "pectoraux": [("couche", "salle", 0, 2), ("pompe_inclinee", "maison", 0, 1), ("pompe_genoux", "maison salle", 0, 1),
-                  ("pompe", "maison salle", 2, 2)],
-    "dos": [("rowing", "maison salle", 0, 2), ("rdl", "salle", 1, 2)],
-    "epaules": [("press_bouteilles", "maison", 0, 2), ("press_assis", "salle", 0, 2), ("lateral_bouteilles", "maison", 0, 2),
-                ("lateral", "salle", 0, 2)],
-    "bras": [("curl_bouteilles", "maison", 0, 2), ("curl", "salle", 0, 2), ("pompe_genoux", "maison salle", 0, 1)],
-    "abdos": [("planche", "maison salle", 0, 2), ("pont", "maison salle", 0, 2)],
-    "cardio": [("genoux", "maison salle", 0, 2), ("jumping", "maison salle", 1, 2)],
+    "jambes": [("squat_chaise", "maison maisonH", 0, 0), ("squat", "maison maisonH salle", 1, 2),
+               ("squat_bras", "maison maisonH salle", 1, 2), ("goblet", "maisonH salle", 1, 2),
+               ("fente", "maison maisonH salle", 1, 2), ("fente_cote", "maison maisonH salle", 0, 2),
+               ("fente_sautee", "maison maisonH salle", 2, 2)],
+    "fessiers": [("pont", "maison maisonH salle", 0, 2), ("hip_thrust", "maison maisonH salle", 1, 2),
+                 ("rdl", "maisonH salle", 1, 2), ("fente_cote", "maison maisonH salle", 0, 2),
+                 ("squat", "maison maisonH salle", 1, 2)],
+    "pectoraux": [("couche", "salle", 0, 2), ("couche_sol", "maisonH", 0, 2), ("pompe_inclinee", "maison maisonH", 0, 1),
+                  ("pompe_genoux", "maison maisonH salle", 0, 1), ("pompe", "maison maisonH salle", 2, 2)],
+    "dos": [("rowing", "maison maisonH salle", 0, 2), ("rdl", "maisonH salle", 1, 2), ("squat_bras", "maison maisonH salle", 1, 2)],
+    "epaules": [("press_bouteilles", "maison", 0, 2), ("press_halteres", "maisonH", 0, 2), ("press_assis", "salle", 0, 2),
+                ("lateral_bouteilles", "maison", 0, 2), ("lateral", "maisonH salle", 0, 2), ("planche_cote", "maison maisonH salle", 1, 2)],
+    "bras": [("curl_bouteilles", "maison", 0, 2), ("curl", "maisonH salle", 0, 2), ("pompe_genoux", "maison maisonH salle", 0, 1),
+             ("couche_sol", "maisonH", 1, 2)],
+    "abdos": [("planche", "maison maisonH salle", 0, 2), ("crunch_inverse", "maison maisonH salle", 0, 2),
+              ("planche_cote", "maison maisonH salle", 1, 2), ("crunch_croise", "maison maisonH salle", 0, 2),
+              ("mountain", "maison maisonH salle", 1, 2), ("pont", "maison maisonH salle", 0, 2)],
+    "cardio": [("genoux", "maison maisonH salle", 0, 2), ("jumping", "maison maisonH salle", 0, 2),
+               ("mountain", "maison maisonH salle", 0, 2), ("fente_sautee", "maison maisonH salle", 2, 2),
+               ("burpee", "maison maisonH salle", 1, 2)],
 }
 ORDRE_TOUT = ["jambes", "pectoraux", "dos", "fessiers", "epaules", "abdos"]
 # Ce que disent les guides (ACSM, NHS) : 8 à 12 répétitions lentes, 1 à 3 séries, 1 à 1 min 30 de repos.
@@ -227,9 +276,18 @@ ECHAUFFEMENT = [("etirement", 30), ("genoux", 40)]
 RETOUR_CALME = [("etirement", 40)]
 
 
-def exos_zone(z, lieu, niveau):
+# le format « circuit » (comme entrainement-sportif.fr) : chaque exercice dure une minute, effort puis repos
+# exercices qui aident une zone sans en être le cœur : proposés après les exercices principaux
+SECONDAIRES = {("epaules", "planche_cote"), ("bras", "pompe_genoux"), ("bras", "couche_sol"), ("dos", "squat_bras"),
+               ("fessiers", "squat"), ("fessiers", "fente_cote"), ("abdos", "pont")}
+CIRCUIT = {"doux": (30, 30), "normal": (40, 20), "costaud": (50, 10)}
+REPOS_TOUR = 120
+
+
+def exos_zone(z, lieu, niveau, halteres=False):
     n = N_NIV.get(niveau, 1)
-    return [e for e, lieux, mn, mx in CATALOGUE.get(z, []) if lieu in lieux.split() and mn <= n <= mx]
+    cle = "maisonH" if lieu == "maison" and halteres else lieu
+    return [e for e, lieux, mn, mx in CATALOGUE.get(z, []) if cle in lieux.split() and mn <= n <= mx]
 
 
 def _bloc(exo, niveau):
@@ -237,7 +295,9 @@ def _bloc(exo, niveau):
     D = DOSAGE.get(niveau, DOSAGE["normal"])
     E = EXOS[exo]
     if E.get("duree"):
-        n = D["cardio"] if exo in ("genoux", "jumping") else D["tenue"]
+        n = D["cardio"] if exo in ("genoux", "jumping", "mountain", "fente_sautee", "burpee") else D["tenue"]
+        if E.get("cotes"):
+            n *= 2
     else:
         n = D["reps"] * (2 if E.get("cotes") or E.get("alterne") else 1)
     return [(exo, n, D["repos"])] * D["series"]
@@ -250,14 +310,51 @@ def duree_bloc(bloc):
     return t
 
 
-def generer_seance(zones, lieu="maison", niveau="normal", minutes=20):
-    """Choisit les exercices des zones demandées et les doses selon le niveau, pour tenir à peu près dans la durée.
-    Renvoie (plan, liste des exercices choisis avec leur dosage)."""
+def generer_seance(zones, lieu="maison", niveau="normal", minutes=20, halteres=False, graine=0, eviter=(), format="series"):
+    """Choisit les exercices des zones demandées (un peu au hasard, pour varier) et les dose selon le niveau,
+    pour tenir à peu près dans la durée. Renvoie (plan, liste des exercices choisis avec leur dosage)."""
     zones = [z for z in zones if z in ZONES] or ["tout"]
     if "tout" in zones:
         zones = ORDRE_TOUT
+    rnd = random.Random(graine)
+    eviter = set(eviter)
+    files = {}
+    for z in zones:
+        f = exos_zone(z, lieu, niveau, halteres)
+        rnd.shuffle(f)
+        # les exercices principaux d'abord ; ce qu'on a fait la dernière fois passe après
+        f.sort(key=lambda e, z=z: ((z, e) in SECONDAIRES, e in eviter))
+        files[z] = f
+    plan = [("echauffement", e, n) for e, n in ECHAUFFEMENT]
+    resume = []
+    if format == "circuit":
+        effort, repos = CIRCUIT.get(niveau, CIRCUIT["normal"])
+        choisis = []
+        for tour in range(6):
+            for z in zones:
+                f = [e for e in files[z] if e not in choisis]
+                if f and len(choisis) < 12:
+                    choisis.append(f[0])
+        if len(choisis) < 5:                              # un circuit se fait avec au moins 5 exercices
+            for z in ORDRE_TOUT + ["cardio"]:
+                for e in exos_zone(z, lieu, niveau, halteres):
+                    if e not in choisis and len(choisis) < 5:
+                        choisis.append(e)
+        rnd.shuffle(choisis)
+        dispo = minutes * 60 - 120
+        tours = max(1, int((dispo + REPOS_TOUR) // (len(choisis) * 60 + REPOS_TOUR)))
+        if tours == 1 and len(choisis) * 60 > dispo:
+            choisis = choisis[:max(3, int(dispo // 60))]
+        for t in range(tours):
+            for i, e in enumerate(choisis):
+                plan.append(("exo", e, effort))
+                dernier = i == len(choisis) - 1
+                if not (dernier and t == tours - 1):
+                    plan.append(("repos", None, REPOS_TOUR if dernier else repos))
+        resume = [(e, tours, effort, repos) for e in choisis]
+        plan += [("calme", e, n) for e, n in RETOUR_CALME]
+        return plan, resume
     budget = minutes * 60 - 120                  # échauffement + retour au calme
-    files = {z: exos_zone(z, lieu, niveau) for z in zones}
     choisis, total = [], 0.0
     tour = 0
     while True:
@@ -277,9 +374,7 @@ def generer_seance(zones, lieu="maison", niveau="normal", minutes=20):
         if not ajout or tour > 6:
             break
     if not choisis:                                  # rien pour ces zones à cet endroit : un exercice du corps entier
-        choisis = exos_zone("jambes", lieu, niveau)[:1]
-    plan = [("echauffement", e, n) for e, n in ECHAUFFEMENT]
-    resume = []
+        choisis = exos_zone("jambes", lieu, niveau, halteres)[:1]
     for i, e in enumerate(choisis):
         bloc = _bloc(e, niveau)
         resume.append((e, len(bloc), bloc[0][1], bloc[0][2]))
@@ -566,6 +661,7 @@ class Coach:
         self.content = False
         self.dessin = dessin
         self.miroir = False
+        self.halteres = False
         orig = self.d.ajuster_pose
 
         def aj(c, visage, e, t):
@@ -585,19 +681,20 @@ class Coach:
     def dessiner_profil(self, p, cx, bas, h, lieu):
         import sport_profil as SPR
         E = EXOS[self.exo]
-        if self.exo == "genoux":
+        if self.exo in ("planche", "planche_cote"):
+            x = 0.5 + 0.5 * math.sin(self.t_exo * 1.5)
+        elif E.get("duree"):
             per = periode(self.exo)
             x = (self.t_exo % per) / per
-        elif self.exo == "planche":
-            x = 0.5 + 0.5 * math.sin(self.t_exo * 1.5)
         else:
             x, _n = _tempo(self.t_exo, *E["tempo"])
         self.x = x
-        couche = self.exo in ("pont", "planche", "pompe", "pompe_genoux", "couche", "rowing", "pompe_inclinee")
+        couche = self.exo in ("pont", "planche", "pompe", "pompe_genoux", "couche", "rowing", "pompe_inclinee", "crunch_inverse",
+                              "crunch_croise", "mountain", "planche_cote", "hip_thrust", "couche_sol")
         k = h / (1250 if not couche else 1180)
-        dx = 60 * k if self.exo in ("pompe", "pompe_genoux", "planche", "pompe_inclinee") else 0
+        dx = 60 * k if self.exo in ("pompe", "pompe_genoux", "planche", "pompe_inclinee", "mountain", "planche_cote") else 0
         SPR.dessiner_exo(p, self.dessin, self.exo, x, cx + (-dx if self.miroir else dx), bas - 28, k, lieu, self.miroir,
-                         effort=0.3 if self.exo == "planche" else None)
+                         effort=0.3 if self.exo in ("planche", "planche_cote") else None, halteres=self.halteres)
 
     def dessiner(self, p, now, cx, bas, h, tenue="", lieu="maison"):
         if self.de_profil():
@@ -852,6 +949,8 @@ class Scene(QWidget):
         self.setMinimumSize(640, 360)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.coach = None
+        self.chrono = False
+        self.compte = 0.0
         self.lieu = "maison"
         self.horloge = 0.0             # temps de séance (s'arrête en pause)
         self._t_reel = time.monotonic()
@@ -867,15 +966,19 @@ class Scene(QWidget):
         self.tm.timeout.connect(self._tic)
 
     # --- conduite de la séance
-    def demarrer(self, plan, coach, lieu):
+    def demarrer(self, plan, coach, lieu, chrono=False, halteres=False):
         self.plan, self.coach, self.lieu = plan, coach, lieu
+        self.chrono = chrono
+        coach.halteres = halteres
         self.i, self.t_etape, self.horloge = -1, 0.0, 0.0
         self.reps = self.combo = self.xp_seance = self.reps_total = 0
         self.fini, self.mode_bra, self.a_aura = False, False, 0.0
-        self.compte = 3.5                # 3, 2, 1, c'est parti
+        self.compte = 0.0                # le 3, 2, 1 se fait avant chaque exercice (dans suivant)
         self._dernier_bip = 4
         self._t_reel = time.monotonic()
         self.tm.start(33)
+        self.suivant()
+        self.dire(tr("Fais de la place autour de toi, un tapis si tu en as un"), 3)
 
     def etape(self):
         return self.plan[self.i] if 0 <= self.i < len(self.plan) else None
@@ -893,11 +996,13 @@ class Scene(QWidget):
         self.coach.miroir = False
         self.coach.content = False
         if typ == "repos":
+            self.compte = 0.0
             self.dire(tr("Repos ! Respire, bois une gorgée d'eau."), 3)
             jouer(self.fen.comp, "fin")
         else:
+            self.compte = 3.0                 # 3, 2, 1… avant chaque exercice, le temps de se mettre en place
+            self._dernier_bip = 4
             self.dire(tr(EXOS[exo]["conseils"][0]), 4)
-            jouer(self.fen.comp, "sifflet", 0.5)
         self.fen.maj_boutons()
 
     def passer(self):
@@ -932,8 +1037,8 @@ class Scene(QWidget):
                     self._dernier_bip = c
                     jouer(self.fen.comp, "bip")
                 if self.compte <= 0:
+                    self.compte = 0.0
                     jouer(self.fen.comp, "go")
-                    self.suivant()
             else:
                 self._avancer(dt)
         elif self.fini:
@@ -949,13 +1054,26 @@ class Scene(QWidget):
         if typ == "repos":
             if self.t_etape >= n:
                 self.suivant()
-            elif n - self.t_etape < 3.05 and int(n - self.t_etape + 1) != getattr(self, "_bip_repos", -1):
-                self._bip_repos = int(n - self.t_etape + 1)
-                jouer(self.fen.comp, "bip")
             return
         self.coach.t_exo = self.t_etape
         E = EXOS[exo]
-        if E.get("duree"):
+        if E.get("duree") or self.chrono:
+            if E.get("cotes"):
+                moitie = self.t_etape >= n / 2
+                if moitie and not self.coach.miroir:
+                    self.dire(tr("Change de côté !"), 2.5)
+                    jouer(self.fen.comp, "sifflet", 0.4)
+                self.coach.miroir = moitie
+            if not E.get("duree"):                     # en circuit : on compte quand même les répétitions
+                per = periode(exo)
+                faites = int(max(0.0, self.t_etape - E["tempo"][0]) // per) + (1 if self.t_etape > E["tempo"][0] else 0)
+                if faites > self.reps:
+                    self.reps = faites
+                    self.reps_total += 1
+                    self.combo += 1
+                    self.xp_seance += 10 if self.mode_bra else 5
+                    self.pulse_t = self.horloge
+                    jouer(self.fen.comp, "ding", 0.6)
             if self.t_etape >= n:
                 jouer(self.fen.comp, "fin")
                 self.suivant()
@@ -1031,7 +1149,9 @@ class Scene(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(10, 8, 20, 185))
         p.drawRoundedRect(QRectF(24, 20, 560, 96), 22, 22)
-        if self.compte > 0:
+        if self.compte > 0 and e and e[0] != "repos":
+            titre, sous = tr(EXOS[e[1]]["nom"]), tr("Prépare-toi… ça commence dans") + f" {max(1, math.ceil(self.compte))}"
+        elif self.compte > 0:
             titre, sous = tr("Prépare-toi…"), tr("Fais de la place autour de toi, un tapis si tu en as un")
         elif self.fini:
             titre, sous = tr("Séance terminée !"), ""
@@ -1069,7 +1189,7 @@ class Scene(QWidget):
         else:
             titre, sous = "", ""
         mus = ""
-        if e and self.compte <= 0 and not self.fini and e[0] != "repos" and e[1] in MUSCLES:
+        if e and not self.fini and e[0] != "repos" and e[1] in MUSCLES:
             mus = tr("Muscles :") + " " + tr(MUSCLES[e[1]])
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(10, 8, 20, 185))
@@ -1100,7 +1220,7 @@ class Scene(QWidget):
             typ, exo, n = e
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(10, 8, 20, 185))
-            if typ == "repos" or EXOS[exo].get("duree"):
+            if typ == "repos" or EXOS[exo].get("duree") or self.chrono:
                 reste = max(0.0, n - self.t_etape)
                 self._anneau(p, W0 - 140, 120, 90, reste / max(1, n), "#2fb8ff" if typ == "repos" else "#ffd36a",
                              f"{int(math.ceil(reste))}", tr("secondes"))
@@ -1118,7 +1238,8 @@ class Scene(QWidget):
         if self.compte > 0 and not self.fini:
             c = max(1, math.ceil(self.compte))
             frac = c - self.compte
-            texte(p, str(c), W0 / 2, 400, 240 * (1 + 0.3 * (1 - frac)), col="#ffffff", contour="#1a0826", align="c", ep=14,
+            x_c = W0 / 2 if self.i < 0 else W0 - 250          # à côté du coach, pour qu'on voie sa position de départ
+            texte(p, str(c), x_c, 470, 210 * (1 + 0.3 * (1 - frac)), col="#ffffff", contour="#1a0826", align="c", ep=14,
                   alpha=0.95)
         # bulle du coach
         if self.bulle and self.horloge - self.bulle_t < self.bulle_d:
@@ -1325,6 +1446,9 @@ class SportWin(_Fenetre):
         self.niveau = self.cfg.get("sport_niveau", "normal")
         self.zones = [z for z in self.cfg.get("sport_zones", ["tout"]) if z in ZONES] or ["tout"]
         self.minutes = int(self.cfg.get("sport_minutes", 20))
+        self.halteres = bool(self.cfg.get("sport_halteres", False))
+        self.format = self.cfg.get("sport_format", "series")
+        self.graine = random.randrange(1 << 30)          # change à chaque ouverture et avec « Autre séance »
         self.zone = QVBoxLayout()
         self.lay.addLayout(self.zone, 1)
         self.scene = None
@@ -1397,6 +1521,11 @@ class SportWin(_Fenetre):
         self._groupe(g, 2, tr("Niveau"), [("doux", tr("Débutant")), ("normal", tr("Normal")), ("costaud", tr("Confirmé"))],
                      self.niveau, self._set_niveau)
         self._groupe(g, 3, tr("Durée"), [(10, "10 min"), (20, "20 min"), (30, "30 min")], self.minutes, self._set_minutes)
+        self._groupe(g, 4, tr("Format"), [("series", tr("Séries")), ("circuit", "⏱ " + tr("Circuit chrono"))], self.format,
+                     self._set_format)
+        if self.lieu == "maison":
+            self._groupe(g, 5, tr("Matériel"), [(False, tr("Sans haltères")), (True, "🏋️ " + tr("J'ai des haltères"))],
+                         self.halteres, self._set_halteres)
         droite.addLayout(g)
         self.l_seance = QLabel()
         self.l_seance.setObjectName("seance")
@@ -1407,12 +1536,21 @@ class SportWin(_Fenetre):
         self.l_recup.setObjectName("recup")
         self.l_recup.setWordWrap(True)
         droite.addWidget(self.l_recup)
+        bas = QHBoxLayout()
+        autre = QPushButton("🔀  " + tr("Autre séance"))
+        autre.setObjectName("choix")
+        autre.setMinimumHeight(44)
+        autre.setToolTip(tr("Tire d'autres exercices pour les mêmes zones"))
+        autre.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        autre.clicked.connect(self.autre_seance)
+        bas.addWidget(autre)
         go = QPushButton("▶  " + tr("C'est parti !"))
         go.setObjectName("gros")
         go.setMinimumHeight(44)
         go.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         go.clicked.connect(self.lancer_zones)
-        droite.addWidget(go)
+        bas.addWidget(go, 1)
+        droite.addLayout(bas)
         ligne.addLayout(droite, 1)
         Z.addLayout(ligne, 1)
         a = QLabel(tr("Chaque séance commence par un échauffement et finit par des étirements. Bois de l'eau, garde "
@@ -1441,18 +1579,39 @@ class SportWin(_Fenetre):
             self.carte.update()
         self.maj_apercu()
 
+    def _params(self):
+        log = self.cfg.get("sport_log", [])
+        eviter = log[-1].get("exos", []) if log else []
+        return dict(halteres=self.halteres and self.lieu == "maison", graine=self.graine, eviter=eviter, format=self.format)
+
+    def autre_seance(self):
+        self.graine = random.randrange(1 << 30)
+        self.maj_apercu()
+
     def maj_apercu(self):
-        plan, resume = generer_seance(self.zones, self.lieu, self.niveau, self.minutes)
+        plan, resume = generer_seance(self.zones, self.lieu, self.niveau, self.minutes, **self._params())
         self.plan_prevu = plan
-        duree = sum(n if typ == "repos" or EXOS[e].get("duree") else n * periode(e) for typ, e, n in plan) + 4
+        chrono = self.format == "circuit"
+        duree = sum(n if typ == "repos" or chrono or EXOS[e].get("duree") else n * periode(e) for typ, e, n in plan) \
+            + 3 * sum(1 for x in plan if x[0] != "repos")
         noms = [tr(ZONES[z]) for z in self.zones]
         lignes = [f"<b>{' + '.join(noms)}</b> · {tr('À la maison') if self.lieu == 'maison' else tr('À la salle')} · "
                   f"~{max(1, round(duree / 60))} min"]
         lignes.append("<span style='color:#9a93ad'>" + tr("Échauffement") + " — " + tr("étirements et montées de genoux") +
                       "</span>")
+        if chrono and resume:
+            lignes.append("⏱ <b>" + tr("Circuit") + f"</b> : {resume[0][1]} × " + tr("tour(s)") + f" · {resume[0][2]} s " +
+                          tr("d'effort") + f" / {resume[0][3]} s " + tr("de repos") + " · " + tr("2 min de pause entre les tours"))
         for e, series, n, repos in resume:
             E = EXOS[e]
-            if E.get("duree"):
+            if chrono:
+                lignes.append(f"• {tr(E['nom'])}")
+                if e in MUSCLES:
+                    lignes.append("<span style='color:#9a93ad'>&nbsp;&nbsp;&nbsp;💪 " + tr(MUSCLES[e]) + "</span>")
+                continue
+            if E.get("duree") and E.get("cotes"):
+                dose = f"{series} × {n // 2} s " + tr("par côté")
+            elif E.get("duree"):
                 dose = f"{series} × {n} s"
             elif E.get("cotes") or E.get("alterne"):
                 dose = f"{series} × {n // 2} " + tr("par côté")
@@ -1512,6 +1671,16 @@ class SportWin(_Fenetre):
         self._sauver()
         self.remplir()
 
+    def _set_format(self, k):
+        self.format = self.cfg["sport_format"] = k
+        self._sauver()
+        self.remplir()
+
+    def _set_halteres(self, k):
+        self.halteres = self.cfg["sport_halteres"] = bool(k)
+        self._sauver()
+        self.remplir()
+
     def _set_minutes(self, k):
         self.minutes = self.cfg["sport_minutes"] = k
         self._sauver()
@@ -1534,10 +1703,11 @@ class SportWin(_Fenetre):
 
     # --- la séance
     def lancer_zones(self):
-        plan, _r = generer_seance(self.zones, self.lieu, self.niveau, self.minutes)
-        self.lancer(None, plan=plan, lieu=self.lieu, zones=list(ORDRE_TOUT if "tout" in self.zones else self.zones))
+        plan, _r = generer_seance(self.zones, self.lieu, self.niveau, self.minutes, **self._params())
+        self.lancer(None, plan=plan, lieu=self.lieu, zones=list(ORDRE_TOUT if "tout" in self.zones else self.zones),
+                    chrono=self.format == "circuit")
 
-    def lancer(self, prog, plan=None, lieu=None, zones=None):
+    def lancer(self, prog, plan=None, lieu=None, zones=None, chrono=False):
         self.prog = prog or "+".join(zones or [])
         self.zones_seance = zones or []
         _vider(self.zone)
@@ -1568,7 +1738,9 @@ class SportWin(_Fenetre):
         coach = Coach("brasier" if self.coach_nom == "brasier" else "viki")
         if plan is None:
             plan, lieu = plan_seance(prog, self.niveau), PROGRAMMES[prog][2]
-        self.scene.demarrer(plan, coach, lieu or self.lieu)
+        self.scene.demarrer(plan, coach, lieu or self.lieu, chrono=chrono,
+                            halteres=self.halteres and (lieu or self.lieu) == "maison")
+        self.exos_seance = sorted({x[1] for x in plan if x[0] == "exo"})
         self.debut = time.time()
         if self.b_musique.isChecked():
             self._musique_on()
@@ -1645,6 +1817,7 @@ class SportWin(_Fenetre):
         self.cfg.setdefault("sport_log", []).append({"date": datetime.date.today().isoformat(), "prog": self.prog,
                                                      "quand": datetime.datetime.now().isoformat(timespec="minutes"),
                                                      "zones": self.zones_seance,
+                                                     "exos": getattr(self, "exos_seance", []),
                                                      "min": minutes, "reps": scene.reps_total, "xp": scene.xp_seance})
         self.cfg["sport_log"] = self.cfg["sport_log"][-200:]
         avant = niveau_xp(self.xp_total())[0]

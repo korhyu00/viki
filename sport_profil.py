@@ -380,16 +380,182 @@ def ex_genoux(x):
     return A
 
 
+def _au_sol_tete(A):
+    """Allongé sur le dos : la tête repose sur le tapis, juste après les épaules."""
+    ep = A["epaule"]
+    A["cou"] = P(ep, 0, L["cou"])
+    A["tete"] = QPointF(A["cou"].x() + L["tete_r"] * 0.8, -L["tete_r"] * 1.02)
+    A["tete_ang"] = 0
+
+
+def ex_crunch_inverse(x):
+    """Crunch inversé : sur le dos, cuisses à la verticale ; on décolle juste un peu le bassin, le bas du dos reste au sol."""
+    ep = QPointF(200, -62)
+    b = QPointF(-80, -72 - 60 * x)
+    A = corps(b, ang(b, ep), 0)
+    A["epaule"] = ep
+    _au_sol_tete(A)
+    a1 = -90 + 40 * x
+    for c, dx in (("p", 0), ("l", -8)):
+        jambe(A, c, angles=(a1, a1 - 95), pied=a1 - 95 - 90)
+        A["genou_" + c] = QPointF(A["genou_" + c].x() + dx, A["genou_" + c].y())
+    bras(A, "p", QPointF(ep.x() - 240, -26), sens=1); bras(A, "l", QPointF(ep.x() - 248, -26), sens=1)
+    return A
+
+
+def ex_crunch_croise(x):
+    """Crunch croisé : sur le dos, mains aux tempes ; on rapproche un genou du coude opposé, sans tirer sur la nuque."""
+    b = QPointF(-60, -72)
+    tr = -2 - 26 * math.sin(x * math.pi)
+    A = corps(b, tr, tr - 10)
+    jambe(A, "l", QPointF(-330, -CH), sens=-1, pied=180)
+    ch = QPointF(-330 + 150 * math.sin(x * math.pi), -CH - 260 * math.sin(x * math.pi))
+    jambe(A, "p", ch, sens=-1, pied=200)
+    t = A["tete"]
+    for c, dx in (("p", 0), ("l", -10)):
+        bras(A, c, QPointF(t.x() - 40 + dx, t.y() - 10), sens=-1)
+    return A
+
+
+def ex_mountain(x):
+    """Mountain climber : en appui sur les mains, bras tendus ; un genou puis l'autre vient vers la poitrine."""
+    pied = QPointF(-430, -CH)
+    a = -17
+    k = math.sin(x * math.pi * 2)
+    A = corps(P(pied, a, L["cuisse"] + L["tibia"] - 4), a, a - 4)
+    A = corps(QPointF(A["bassin"].x(), A["bassin"].y() - 18 * abs(k)), a - 2 * abs(k), a - 4)
+    base = ang(A["bassin"], pied)
+    for c, h, dx in (("p", max(0.0, k), 0), ("l", max(0.0, -k), -8)):
+        if h < 0.05:
+            jambe(A, c, QPointF(pied.x() + dx, pied.y()), sens=1, pied=78)
+        else:
+            jambe(A, c, angles=(base + (28 - base) * h, base + (192 - base) * h), pied=78 + 30 * h)
+    bras(A, "p", QPointF(300, -22), sens=-1); bras(A, "l", QPointF(292, -22), sens=-1)
+    return A
+
+
+def ex_planche_cote(x):
+    """Gainage latéral : sur un avant-bras, le corps bien aligné, l'autre main sur la hanche."""
+    pied = QPointF(-430, -CH)
+    a = -15 - 1.5 * math.sin(x * math.pi)
+    A = corps(P(pied, a, L["cuisse"] + L["tibia"] - 4), a, a - 6)
+    jambe(A, "p", pied, sens=1, pied=78); jambe(A, "l", QPointF(pied.x() + 10, pied.y() - 30), sens=1, pied=78)
+    ep = A["epaule"]
+    A["coude_p"] = QPointF(ep.x() + 6, -32)
+    A["main_p"] = QPointF(ep.x() + 6 + L["avbras"], -30)
+    bras(A, "l", QPointF(A["bassin"].x() + 30, A["bassin"].y() - 30), sens=1)
+    return A
+
+
+def ex_squat_bras(x):
+    """Squat bras levés : les bras restent dans le prolongement du buste, le regard droit devant."""
+    A = ex_squat(x)
+    tr = A["tronc_ang"]
+    bras(A, "p", angles=(tr - 16, tr - 14)); bras(A, "l", angles=(tr - 20, tr - 18))
+    A["tete_ang"] = -90 + 10 * x
+    A["tete"] = P(A["cou"], A["tete_ang"], L["tete_r"] * 0.9)
+    return A
+
+
+def ex_hip_thrust(x):
+    """Hip thrust : le haut du dos sur le bord du canapé (ou d'un banc), on monte le bassin jusqu'à l'horizontale."""
+    ep = QPointF(200, -330)
+    hy = -140 - 190 * x
+    dx = math.sqrt(max(0.0, L["tronc"] ** 2 - (ep.y() - hy) ** 2))
+    b = QPointF(ep.x() - dx, hy)
+    tr = ang(b, ep)
+    A = corps(b, tr, 0)
+    A["epaule"] = ep
+    A["cou"] = P(ep, -10, L["cou"])
+    A["tete"] = P(A["cou"], -10, L["tete_r"] * 0.9)
+    A["tete_ang"] = -10
+    ch = QPointF(b.x() - 240 + 40 * x, -CH)
+    jambe(A, "p", ch, sens=-1); jambe(A, "l", QPointF(ch.x() - 8, ch.y()), sens=-1)
+    for c, dx in (("p", 0), ("l", -10)):                   # les mains posées sur les hanches
+        bras(A, c, QPointF(b.x() + 70 + dx, b.y() - 40), sens=-1)
+    return A
+
+
+def ex_couche_sol(x):
+    """Développé au sol : allongé, genoux pliés ; les coudes touchent le sol en bas, on pousse sans verrouiller."""
+    ep = QPointF(200, -62)
+    b = QPointF(ep.x() - L["tronc"], -70)
+    A = corps(b, 0, 0)
+    A["epaule"] = ep
+    _au_sol_tete(A)
+    jambe(A, "p", QPointF(b.x() - 300, -CH), sens=-1, pied=180); jambe(A, "l", QPointF(b.x() - 308, -CH), sens=-1, pied=180)
+    for c, dx in (("p", 0), ("l", -8)):
+        if x < 0.05:
+            A["coude_" + c] = QPointF(ep.x() + dx - 30, -30)
+            A["main_" + c] = QPointF(ep.x() + dx - 20, -30 - L["avbras"])
+        else:
+            bras(A, c, QPointF(ep.x() + dx, -30 - L["avbras"] - (L["bras"] + 30) * x), sens=1)
+    return A
+
+
+def ex_fente_sautee(x):
+    """Fentes sautées : on descend en fente, on saute en changeant de jambe, on atterrit en douceur."""
+    cycle = int(x * 2) % 2
+    u = (x * 2) % 1.0
+    prof = math.sin(min(1.0, u / 0.6) * math.pi / 2) if u < 0.6 else 1 - (u - 0.6) / 0.4
+    saut = 90 * math.sin((u - 0.6) / 0.4 * math.pi) if u > 0.6 else 0.0
+    avant, arriere = QPointF(190, -CH - saut), QPointF(-250, -CH - 26 - saut)
+    hy = _debout()[1] + 30 + 170 * prof - saut
+    A = corps(QPointF(-20, hy), -90)
+    cp, cl = ("p", "l") if cycle == 0 else ("l", "p")
+    jambe(A, cp, avant, sens=1)
+    jambe(A, cl, arriere, sens=1, pied=-30)
+    bras(A, "p", angles=(96 - 60 * (1 - prof), 90)); bras(A, "l", angles=(86 + 30 * (1 - prof), 88))
+    return A
+
+
+def _melange(A1, A2, k):
+    out = {}
+    for key in A1:
+        a, b = A1[key], A2.get(key, A1[key])
+        if isinstance(a, QPointF):
+            out[key] = QPointF(a.x() + (b.x() - a.x()) * k, a.y() + (b.y() - a.y()) * k)
+        else:
+            out[key] = a + (b - a) * k
+    return out
+
+
+def _accroupi():
+    A = ex_squat(1.0)
+    bras(A, "p", QPointF(130, -26), sens=-1); bras(A, "l", QPointF(122, -26), sens=-1)
+    return A
+
+
+def ex_burpee(x):
+    """Burpee : accroupi mains au sol, pieds en arrière (planche), retour accroupi, saut bras levés."""
+    debout = ex_squat_bras(0.0)
+    acc, pl = _accroupi(), ex_pompe(0.0)
+    haut = ex_squat_bras(0.0)
+    for k in list(haut):
+        if isinstance(haut[k], QPointF):
+            haut[k] = QPointF(haut[k].x(), haut[k].y() - 80)
+    etapes = [(0.0, debout), (0.2, acc), (0.4, pl), (0.55, pl), (0.72, acc), (0.86, haut), (1.0, debout)]
+    for (t1, a1), (t2, a2) in zip(etapes, etapes[1:]):
+        if t1 <= x <= t2:
+            k = (x - t1) / (t2 - t1) if t2 > t1 else 0
+            k = k * k * (3 - 2 * k)
+            return _melange(a1, a2, k)
+    return debout
+
+
 EXOS_PROFIL = {"squat": ex_squat, "fente": ex_fente, "pompe_inclinee": ex_pompe_inclinee, "pompe_genoux": lambda x: ex_pompe(x, True),
                "pompe": ex_pompe, "planche": ex_planche, "pont": ex_pont, "rowing": ex_rowing, "couche": ex_couche, "rdl": ex_rdl,
-               "genoux": ex_genoux}
-DOS = {"pont", "couche"}
+               "genoux": ex_genoux, "crunch_inverse": ex_crunch_inverse, "crunch_croise": ex_crunch_croise,
+               "mountain": ex_mountain, "planche_cote": ex_planche_cote, "squat_bras": ex_squat_bras,
+               "hip_thrust": ex_hip_thrust, "couche_sol": ex_couche_sol, "fente_sautee": ex_fente_sautee, "burpee": ex_burpee}
+DOS = {"pont", "couche", "crunch_inverse", "crunch_croise", "hip_thrust", "couche_sol"}
 
 
 # ================================================================== le matériel vu de côté, et le dessin d'un exercice
 def _meuble(p, ex, lieu):
     p.setPen(QPen(NOIR, 6))
-    if ex in ("pont", "planche", "pompe", "pompe_genoux"):
+    if ex in ("pont", "planche", "pompe", "pompe_genoux", "crunch_inverse", "crunch_croise", "mountain", "planche_cote",
+              "couche_sol", "burpee"):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor("#40c4b0" if lieu == "maison" else "#3a3e4c"))
         p.drawRoundedRect(QRectF(-520, -12, 1000, 14), 7, 7)
@@ -397,8 +563,8 @@ def _meuble(p, ex, lieu):
         p.setBrush(QColor("#b07a48")); p.drawRoundedRect(QRectF(250, -276, 240, 26), 8, 8)
         p.setBrush(QColor("#7a5030")); p.drawRect(QRectF(262, -250, 18, 250)); p.drawRect(QRectF(460, -250, 18, 250))
         p.setBrush(QColor("#9a6a3e")); p.drawRect(QRectF(462, -580, 22, 310))
-    if ex in ("rowing", "couche"):
-        x0, x1 = (-470, 200) if ex == "rowing" else (-260, 470)
+    if ex in ("rowing", "couche", "hip_thrust"):
+        x0, x1 = {"rowing": (-470, 200), "couche": (-260, 470), "hip_thrust": (120, 520)}[ex]
         if lieu == "maison":                        # à la maison : un banc en bois (ou le bord du canapé)
             p.setBrush(QColor("#b07a48")); p.drawRoundedRect(QRectF(x0, -300, x1 - x0, 40), 10, 10)
             p.setBrush(QColor("#7a5030"))
@@ -420,7 +586,7 @@ def _poids(p, q, lieu):
     p.restore()
 
 
-def dessiner_exo(p, nom, ex, x, cx, sol, k, lieu="maison", miroir=False, effort=None):
+def dessiner_exo(p, nom, ex, x, cx, sol, k, lieu="maison", miroir=False, effort=None, halteres=False):
     """Dessine le coach `nom` en train de faire `ex` (avancée x de 0 à 1), pieds sur la ligne `sol`, à l'échelle k."""
     A = EXOS_PROFIL[ex](x)
     p.save()
@@ -431,9 +597,10 @@ def dessiner_exo(p, nom, ex, x, cx, sol, k, lieu="maison", miroir=False, effort=
     p.drawEllipse(QPointF(-40, 4), 380, 30)
     _meuble(p, ex, lieu)
     dessiner(p, nom if nom in STYLES else "viki", A, effort=x if effort is None else effort, dos=ex in DOS)
-    if ex in ("couche", "rdl"):
-        _poids(p, A["main_l"], lieu)
-    if ex in ("rowing", "couche", "rdl"):
-        _poids(p, A["main_p"], lieu)
+    poids = "salle" if halteres else lieu
+    if ex in ("couche", "rdl", "couche_sol"):
+        _poids(p, A["main_l"], poids)
+    if ex in ("rowing", "couche", "rdl", "couche_sol"):
+        _poids(p, A["main_p"], poids)
     p.restore()
     return A
