@@ -168,8 +168,12 @@ def trier(cle, ville, res, aujourd_hui=None, local=True):
         if a_venir:
             score += 2
         gardes.append((score, a_venir[0] if a_venir else None, titre, url, ext))
-    gardes = [g for g in gardes if g[0] >= 1] or [g for g in gardes if g[0] >= 0]
-    gardes.sort(key=lambda g: (g[1] is None, g[1] or auj, -g[0]))
+    # les plus pertinents d'abord ; mais on ne vide JAMAIS tout : s'il ne reste rien, on garde le reste (trié)
+    bons = [g for g in gardes if g[0] >= 1]
+    if len(bons) < 3:
+        bons += [g for g in sorted(gardes, key=lambda g: -g[0]) if g not in bons][: 8 - len(bons)]
+    gardes = bons
+    gardes.sort(key=lambda g: (g[0] < 1, g[1] is None, g[1] or auj, -g[0]))
     return [(t, u, e, joli_jour(d, auj) if d else "") for _s, d, t, u, e in gardes]
 
 
@@ -337,7 +341,11 @@ def chercher(ville, recherche, pause=0.8, cats=None):
                 soucis[eng[k_eng][0]] = (f"erreur {e.code}" if hasattr(e, "code") else type(e).__name__)
             if not res:
                 k_eng += 1                            # ce moteur ne répond pas : on essaie le suivant
-        out[cle] = trier(cle, ville, res, local=cle not in LOIN)[:8]
+        try:
+            out[cle] = trier(cle, ville, res, local=cle not in LOIN)[:8]
+        except Exception:                             # le tri ne doit jamais tout casser : on montre tel quel
+            out[cle] = [(t, u, e, date_trouvee(f"{t} {e}")) for t, u, e in res
+                        if t and not any(x in u for x in EXCLUS)][:8]
         time.sleep(pause)
     out["_moteur"] = eng[k_eng][0] if k_eng < len(eng) else ""
     out["_soucis"] = soucis
