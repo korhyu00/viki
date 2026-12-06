@@ -1660,6 +1660,11 @@ QPushButton#ctrl:hover, QPushButton#ctrl:checked { border-color: #ffc21a; }
 QPushButton#mal { background: #3a1416; border: 2px solid #ff4d5e; border-radius: 3px; color: #ffd6da; padding: 8px 14px;
                   font-weight: 700; }
 QPushButton#x { color: #a8a49a; } QPushButton#x:hover { color: #ffc21a; }
+QPushButton#onglet { background: #24262c; border: 2px solid #4a4a50; border-radius: 3px; color: #f6f3ea; padding: 6px 16px;
+                     font-weight: 900; font-size: 14px; }
+QPushButton#onglet:hover { border-color: #ffc21a; }
+QPushButton#onglet:checked { background: #ffc21a; border-color: #ffc21a; color: #111111; }
+QLabel#slogan { color: #f6f3ea; font-size: 20px; font-weight: 900; letter-spacing: 1px; }
 QScrollArea { background: transparent; border: none; }
 QWidget#fond { background: transparent; }
 QScrollBar:vertical { width: 8px; background: transparent; }
@@ -1676,6 +1681,26 @@ class SportWin(_Fenetre):
         self.CSS_TOTAL = self.styleSheet() + CSS_SPORT + CSS_CHAMPION
         self.setStyleSheet(self.CSS_TOTAL)
         self.titre.setText("💪 " + tr("SPORT"))
+        self.onglet = "seance"                             # 🏋️ séance · 📅 calendrier · 🥗 recettes
+        self.b_onglets = {}
+        self.extra_top.addSpacing(24)
+        for k, lab in (("seance", "🏋️  " + tr("SÉANCE")), ("calendrier", "📅  " + tr("CALENDRIER")),
+                       ("recettes", "🥗  " + tr("RECETTES"))):
+            b = QPushButton(lab)
+            b.setObjectName("onglet")
+            b.setCheckable(True)
+            b.setChecked(k == "seance")
+            b.setMinimumHeight(38)
+            b.setMinimumWidth(170)
+            b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            b.clicked.connect(lambda _c=False, k=k: self.afficher_onglet(k))
+            self.extra_top.addWidget(b)
+            self.b_onglets[k] = b
+        self.extra_top.addStretch()
+        sl = QLabel(tr("TA MEILLEURE VERSION"))
+        sl.setObjectName("slogan")
+        self.extra_top.addWidget(sl)
+        self.extra_top.addSpacing(18)
         self._marquer()
         self.setMinimumSize(720, 560)
         self.cfg = comp.cfg
@@ -1722,9 +1747,36 @@ class SportWin(_Fenetre):
         except Exception:
             pass
 
+    def afficher_onglet(self, k, recette=None):
+        if self.scene is not None:
+            return
+        self.onglet = k
+        for k2, b in self.b_onglets.items():
+            b.setChecked(k2 == k)
+            b.show()
+        if k == "seance":
+            self.remplir()
+            return
+        if hasattr(self, "t_anim"):
+            self.t_anim.stop()
+        self.cartes_exo = []
+        _vider(self.zone)
+        if k == "calendrier":
+            import sport_calendrier as SC
+            self.page = SC.PageCalendrier(self)
+        else:
+            import sport_recettes as SR
+            self.page = SR.PageRecettes(self, recette)
+        self.zone.addWidget(self.page, 1)
+        self._marquer()
+
     def remplir(self):
         if self.scene is not None:
             return
+        if getattr(self, "onglet", "seance") != "seance":
+            return self.afficher_onglet(self.onglet)
+        for b in getattr(self, "b_onglets", {}).values():
+            b.show()
         _vider(self.zone)
         log = self.cfg.get("sport_log", [])
         niv, _dans, _besoin = niveau_xp(self.xp_total())
@@ -2024,6 +2076,9 @@ class SportWin(_Fenetre):
     def lancer(self, prog, plan=None, lieu=None, zones=None, chrono=False):
         if hasattr(self, "t_anim"):
             self.t_anim.stop()
+        self.onglet = "seance"
+        for b in getattr(self, "b_onglets", {}).values():
+            b.hide()
         self.cartes_exo = []
         self.prog = prog or "+".join(zones or [])
         self.zones_seance = zones or []
@@ -2141,6 +2196,11 @@ class SportWin(_Fenetre):
                                                      "exos": getattr(self, "exos_seance", []),
                                                      "min": minutes, "reps": scene.reps_total, "xp": scene.xp_seance})
         self.cfg["sport_log"] = self.cfg["sport_log"][-200:]
+        try:                                              # 📅 la séance prévue aujourd'hui est faite
+            import sport_calendrier
+            sport_calendrier.seance_faite(self.cfg)
+        except Exception:
+            pass
         avant = niveau_xp(self.xp_total())[0]
         self.cfg["sport_xp"] = self.xp_total() + scene.xp_seance + 50
         apres = niveau_xp(self.xp_total())[0]

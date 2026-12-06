@@ -5835,6 +5835,11 @@ class Companion(QWidget):
         self._nat_idle_timer = QTimer(self)
         self._nat_idle_timer.timeout.connect(self._natural_idle_check)
         self._nat_idle_timer.start(60000)
+        try:                                               # 📅 Viki rappelle les séances de sport prévues
+            import sport_calendrier
+            sport_calendrier.installer_rappels(self)
+        except Exception:
+            pass
         self.char_rects = []
         st = self.cfg.setdefault("stats", {})
         st.setdefault("premier_jour", datetime.date.today().isoformat())
