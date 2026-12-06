@@ -17,7 +17,8 @@ import wave
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF
 from PyQt6.QtGui import (QColor, QPainter, QPen, QFont, QCursor, QPainterPath, QLinearGradient, QBrush,
                          QFontMetricsF)
-from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QSizePolicy
+from PyQt6.QtWidgets import (QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QSizePolicy, QScrollArea,
+                             QFrame)
 
 from actu_fenetre import tr
 from forme import _Fenetre, _vider
@@ -158,6 +159,44 @@ EXOS.update({
                              "Trop intense ? Marche sur place en montant les genoux."]),
 })
 EXOS["rowing"]["materiel_txt"] = EXOS["couche"]["materiel_txt"] = "banc+halteres"
+
+# ce que chaque exercice fait travailler
+MUSCLES = {
+    "squat_chaise": "cuisses (quadriceps), fessiers, arrière des cuisses",
+    "squat": "cuisses (quadriceps), fessiers, arrière des cuisses",
+    "goblet": "cuisses (quadriceps), fessiers, gainage",
+    "fente": "cuisses, fessiers, équilibre",
+    "fente_cote": "intérieur et extérieur des cuisses, fessiers",
+    "pont": "fessiers, arrière des cuisses, bas du dos",
+    "rdl": "arrière des cuisses (ischio-jambiers), fessiers, bas du dos",
+    "pompe_inclinee": "pectoraux, triceps, avant des épaules",
+    "pompe_genoux": "pectoraux, triceps, avant des épaules",
+    "pompe": "pectoraux, triceps, épaules, gainage",
+    "couche": "pectoraux, triceps, avant des épaules",
+    "rowing": "dos (grand dorsal), arrière des épaules, biceps",
+    "press_bouteilles": "épaules (deltoïdes), triceps",
+    "press_assis": "épaules (deltoïdes), triceps",
+    "lateral_bouteilles": "côté des épaules",
+    "lateral": "côté des épaules",
+    "curl": "biceps, avant-bras",
+    "curl_bouteilles": "biceps, avant-bras",
+    "planche": "abdos profonds, bas du dos, épaules",
+    "genoux": "cœur et souffle, cuisses, abdos",
+    "jumping": "cœur et souffle, mollets, épaules",
+    "etirement": "côtés du tronc, souplesse",
+}
+# à quoi sert chaque zone dans la vie de tous les jours
+ZONE_INFO = {
+    "jambes": "Jambes : pour monter les escaliers, se relever et marcher longtemps sans fatigue.",
+    "fessiers": "Fessiers : ils stabilisent le bassin et protègent le bas du dos et les genoux.",
+    "pectoraux": "Pectoraux : pour pousser (une porte, un chariot) et se relever du sol.",
+    "dos": "Dos : pour tirer, porter, et se tenir droit devant l'écran.",
+    "epaules": "Épaules : pour lever les bras, ranger en hauteur et porter au-dessus de la tête.",
+    "bras": "Bras : les biceps pour porter les courses, les triceps pour pousser.",
+    "abdos": "Abdos et gainage : la ceinture du corps, qui soutient le dos dans tous les gestes.",
+    "cardio": "Cardio doux : le cœur et le souffle, pour avoir plus d'énergie dans la journée.",
+    "tout": "Corps entier : un peu de chaque grande zone. Idéal deux fois par semaine.",
+}
 
 # Les zones du corps, et pour chacune les exercices : (exo, lieux, niveau mini, niveau maxi). Les plus complets d'abord.
 ZONES = {
@@ -450,10 +489,25 @@ def _son(nom):
 
 
 def chemin_son(nom):
+    if nom == "musique":                                   # le morceau électro (sport_musique.py), fait une seule fois
+        import sport_musique
+        p = os.path.join(_cache(), "musique-house1.wav")
+        if not os.path.exists(p):
+            tmp = p + ".part.wav"
+            sport_musique.ecrire(tmp)
+            os.replace(tmp, p)
+        return p
     p = os.path.join(_cache(), nom + ".wav")
     if not os.path.exists(p):
         _ecrire(p, _son(nom), 0.5 if nom == "musique" else 0.6)
     return p
+
+
+def _essai(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None
 
 
 def jouer(comp, nom, volume=0.7):
@@ -1014,9 +1068,18 @@ class Scene(QWidget):
                         sous += " · " + tr("Série") + f" {serie}/{serie + reste}"
         else:
             titre, sous = "", ""
+        mus = ""
+        if e and self.compte <= 0 and not self.fini and e[0] != "repos" and e[1] in MUSCLES:
+            mus = tr("Muscles :") + " " + tr(MUSCLES[e[1]])
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(10, 8, 20, 185))
+            p.drawRoundedRect(QRectF(24, 108, 560, 34), 0, 0)
+            p.drawRoundedRect(QRectF(24, 108, 560, 44), 22, 22)
         texte(p, titre, 48, 72, 40 if len(titre) < 26 else 30, contour=None)
         if sous:
             texte(p, sous, 50, 102, 20, col="#cfd3ff", contour=None, gras=False)
+        if mus:
+            texte(p, mus, 50, 136, 18 if len(mus) < 52 else 16, col="#ffd36a", contour=None, gras=False)
         # barre de séance
         fait = max(0, self.i) / max(1, len(self.plan))
         p.setBrush(QColor(255, 255, 255, 40))
@@ -1025,13 +1088,13 @@ class Scene(QWidget):
         p.drawRoundedRect(QRectF(24, H0 - 30, (W0 - 48) * (1.0 if self.fini else fait), 12), 6, 6)
         # combo et XP
         p.setBrush(QColor(10, 8, 20, 185))
-        p.drawRoundedRect(QRectF(24, 130, 250, 60), 20, 20)
-        texte(p, f"COMBO x{self.combo}", 44, 172, 30, col="#ffd36a", contour=None)
-        p.drawRoundedRect(QRectF(24, 200, 250, 44), 16, 16)
+        p.drawRoundedRect(QRectF(24, 164, 250, 60), 20, 20)
+        texte(p, f"COMBO x{self.combo}", 44, 206, 30, col="#ffd36a", contour=None)
+        p.drawRoundedRect(QRectF(24, 234, 250, 44), 16, 16)
         niv, dans, besoin = niveau_xp(self.fen.xp_total() + self.xp_seance)
         p.setBrush(QColor("#7be27b"))
-        p.drawRoundedRect(QRectF(34, 212, 230 * dans / besoin, 20), 10, 10)
-        texte(p, tr("NIVEAU") + f" {niv} · +{self.xp_seance} XP", 149, 228, 16, contour="#1a0826", align="c", gras=False, ep=4)
+        p.drawRoundedRect(QRectF(34, 246, 230 * dans / besoin, 20), 10, 10)
+        texte(p, tr("NIVEAU") + f" {niv} · +{self.xp_seance} XP", 149, 262, 16, contour="#1a0826", align="c", gras=False, ep=4)
         # compteur à droite
         if e and self.compte <= 0 and not self.fini:
             typ, exo, n = e
@@ -1136,6 +1199,15 @@ class CarteCorps(QWidget):
     """Deux silhouettes (de face, de dos) : un clic sur une zone la sélectionne ou la retire."""
     COUL = {True: "#ff5fa8", False: "#4a4458"}
 
+    @staticmethod
+    def c(hexc):
+        """La couleur dans le thème de Viki (comme le reste de la fenêtre)."""
+        try:
+            import themes
+            return QColor(themes.color(hexc))
+        except Exception:
+            return QColor(hexc)
+
     def __init__(self, fen):
         super().__init__()
         self.fen = fen
@@ -1201,29 +1273,29 @@ class CarteCorps(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#262230"))
+        p.setBrush(self.c("#26232d"))
         p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 16, 16)
         sel = set(self.fen.zones)
         if "tout" in sel:
             sel = set(ZONES)
         for cx in (78, 222):
             top = 10
-            p.setPen(QPen(QColor("#1a1424"), 2))
-            p.setBrush(QColor("#2e2938"))
+            p.setPen(QPen(self.c("#1a1424"), 2))
+            p.setBrush(self.c("#34303d"))
             p.drawEllipse(QRectF(cx - 18, top, 36, 40))
             p.drawRoundedRect(QRectF(cx - 9, top + 38, 18, 14), 4, 4)
             p.drawRoundedRect(QRectF(cx - 38, top + 48, 76, 98), 20, 20)
             for sg in (-1, 1):
                 p.drawRoundedRect(QRectF(cx + sg * 52 - 8, top + 118, 16, 46), 8, 8)
         for k, path in self._zones():
-            c = QColor(self.COUL[k in sel])
+            c = self.c(self.COUL[k in sel])
             if k == self.survol:
                 c = c.lighter(135)
-            p.setPen(QPen(QColor("#1a1424"), 2))
+            p.setPen(QPen(self.c("#1a1424"), 2))
             p.setBrush(c)
             p.drawPath(path)
         for cx, t in ((78, tr("DE FACE")), (222, tr("DE DOS"))):
-            texte(p, t, cx, 322, 11, col="#8f88a3", contour=None, align="c", gras=False)
+            texte(p, t, cx, 322, 11, col=self.c("#8f88a3").name(), contour=None, align="c", gras=False)
         p.end()
 
 
@@ -1260,6 +1332,8 @@ class SportWin(_Fenetre):
         self.t_mus = QTimer(self)
         self.t_mus.timeout.connect(self._boucle_musique)
         self.prog = None
+        import threading                                  # la musique se fabrique en fond (quelques secondes, une fois)
+        threading.Thread(target=lambda: _essai(chemin_son, "musique"), daemon=True).start()
 
     def xp_total(self):
         return int(self.cfg.get("sport_xp", 0))
@@ -1269,6 +1343,16 @@ class SportWin(_Fenetre):
         if self.scene is not None:
             return
         _vider(self.zone)
+        defil = QScrollArea()                       # tout reste lisible, même avec une grande police ou une petite fenêtre
+        defil.setWidgetResizable(True)
+        defil.setFrameShape(QFrame.Shape.NoFrame)
+        page = QWidget()
+        page.setObjectName("fond")
+        Z = QVBoxLayout(page)
+        Z.setContentsMargins(0, 0, 6, 0)
+        Z.setSpacing(8)
+        defil.setWidget(page)
+        self.zone.addWidget(defil, 1)
         log = self.cfg.get("sport_log", [])
         niv, _dans, _besoin = niveau_xp(self.xp_total())
         haut = QHBoxLayout()
@@ -1279,13 +1363,13 @@ class SportWin(_Fenetre):
         st = QLabel(f"{tr('Niveau')} {niv} · {len(log)} " + tr("séance(s)"))
         st.setObjectName("petit")
         haut.addWidget(st)
-        self.zone.addLayout(haut)
+        Z.addLayout(haut)
         l = QLabel(tr("Clique sur les zones du corps ou sur les boutons (plusieurs possibles). Viki prépare une séance "
                       "d'après les conseils des guides de santé : des gestes lents et contrôlés, 8 à 12 répétitions, "
                       "du repos entre les séries."))
         l.setObjectName("desc")
         l.setWordWrap(True)
-        self.zone.addWidget(l)
+        Z.addWidget(l)
         ligne = QHBoxLayout()
         ligne.setSpacing(14)
         self.carte = CarteCorps(self)
@@ -1296,6 +1380,7 @@ class SportWin(_Fenetre):
         self.b_zones = {}
         for i, (k, nom) in enumerate(ZONES.items()):
             b = QPushButton(tr(nom).replace("&", "&&"))
+            b.setMinimumHeight(b.fontMetrics().height() + 22)
             b.setObjectName("choix")
             b.setCheckable(True)
             b.setChecked(k in self.zones)
@@ -1329,14 +1414,14 @@ class SportWin(_Fenetre):
         go.clicked.connect(self.lancer_zones)
         droite.addWidget(go)
         ligne.addLayout(droite, 1)
-        self.zone.addLayout(ligne, 1)
+        Z.addLayout(ligne, 1)
         a = QLabel(tr("Chaque séance commence par un échauffement et finit par des étirements. Bois de l'eau, garde "
                       "le dos droit, et si ça fait mal (pas juste « dur »), arrête-toi. En cas de problème de santé, "
                       "demande d'abord l'avis d'un médecin.") + " " +
                    tr("Repères : ACSM et NHS (2 séances de renforcement par semaine, 48 h de repos pour un même muscle)."))
         a.setObjectName("petit")
         a.setWordWrap(True)
-        self.zone.addWidget(a)
+        Z.addWidget(a)
         self.maj_apercu()
 
     def basculer_zone(self, k):
@@ -1374,12 +1459,24 @@ class SportWin(_Fenetre):
             else:
                 dose = f"{series} × {n}"
             lignes.append(f"• {tr(E['nom'])} — <b>{dose}</b> · " + tr("repos") + f" {repos} s")
+            if e in MUSCLES:
+                lignes.append("<span style='color:#9a93ad'>&nbsp;&nbsp;&nbsp;💪 " + tr(MUSCLES[e]) + "</span>")
         lignes.append("<span style='color:#9a93ad'>" + tr("Retour au calme") + " — " + tr("étirements") + "</span>")
         if duree < self.minutes * 60 * 0.7:
             lignes.append("<span style='color:#d0861a'>" + tr("Séance plus courte que prévu : il y a peu d'exercices sûrs "
                                                               "pour cette zone ici. Ajoute une autre zone pour l'allonger.") +
                           "</span>")
-        self.l_seance.setText("<br>".join(lignes))
+        infos = [tr(ZONE_INFO[z]) for z in self.zones if z in ZONE_INFO]
+        if infos:
+            lignes.append("<br><b>" + tr("Ce que tu travailles") + "</b>")
+            lignes += ["<span style='color:#9a93ad'>" + i + "</span>" for i in infos]
+        html = "<br>".join(lignes)
+        try:
+            import themes
+            html = themes.css(html)
+        except Exception:
+            pass
+        self.l_seance.setText(html)
         rec = zones_recentes(self.cfg.get("sport_log", []))
         cibles = set(ORDRE_TOUT if "tout" in self.zones else self.zones)
         deja = [z for z in rec if z in cibles and z != "cardio"]
@@ -1398,6 +1495,7 @@ class SportWin(_Fenetre):
         g.addWidget(lab, ligne, 0)
         for i, (k, txt) in enumerate(choix):
             b = QPushButton(txt)
+            b.setMinimumHeight(b.fontMetrics().height() + 22)
             b.setObjectName("choix")
             b.setCheckable(True)
             b.setChecked(k == actuel)
@@ -1495,10 +1593,18 @@ class SportWin(_Fenetre):
         else:
             self._musique_off()
 
+    def _musique_prete(self):
+        return os.path.exists(os.path.join(_cache(), "musique-house1.wav"))
+
     def _musique_on(self):
         self._musique_off()
-        self.musique = jouer(self.comp, "musique", 0.35)
-        self.t_mus.start(int(60 / 128 * 32 * 1000))
+        if not self._musique_prete():                    # encore en fabrication : on réessaie dans un instant
+            QTimer.singleShot(1500, lambda: self.scene and not self.scene.pause and self.b_musique.isChecked()
+                              and self.musique is None and self._musique_on())
+            return
+        import sport_musique
+        self.musique = jouer(self.comp, "musique", 0.4)
+        self.t_mus.start(int(sport_musique.duree() * 1000))
 
     def _boucle_musique(self):
         if self.scene and not self.scene.pause and not self.scene.fini and self.b_musique.isChecked():
