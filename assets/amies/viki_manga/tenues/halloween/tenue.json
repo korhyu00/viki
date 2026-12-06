@@ -1,8 +1,8 @@
 {
-  "name": "Tenue d'été",
-  "quand": "ete",
+  "name": "Costume d'Halloween",
+  "quand": "halloween",
   "image": "character.png",
-  "hitmask": "hitmask.png",
+  "hitmask": "character.png",
   "eyes": [
     {
       "x": 251,

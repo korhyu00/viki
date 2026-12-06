@@ -1,0 +1,1161 @@
+"""💪 Le mode sport : des séances à la maison ou à la salle, avec un coach qui fait les gestes devant toi.
+
+Le coach (Viki manga ou Brasier) montre chaque exercice en entier, lentement et correctement, avec le matériel
+(chaise, bouteilles d'eau, banc, haltères, kettlebell). Tu fais en même temps : il compte, t'encourage, rappelle
+les consignes pour ne pas te faire mal, et un petit son marque chaque répétition. Échauffement au début,
+retour au calme à la fin, repos entre les exercices. Tout est dessiné et fabriqué ici : rien à télécharger."""
+import datetime
+import math
+import os
+import random
+import struct
+import subprocess
+import sys
+import time
+import wave
+
+from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF
+from PyQt6.QtGui import (QColor, QPainter, QPen, QFont, QCursor, QPainterPath, QLinearGradient, QRadialGradient, QBrush,
+                         QFontMetricsF)
+from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QSizePolicy
+
+from actu_fenetre import tr
+from forme import _Fenetre, _vider
+
+IS_WIN = sys.platform.startswith("win")
+W0, H0 = 1280, 720                       # la scène est dessinée dans ce repère, puis mise à l'échelle
+
+# ================================================================== les gestes
+LONG_CUISSE, LONG_TIBIA = 272, 262
+SOL = 1403
+
+
+def _ang(vx, vy):
+    return math.degrees(math.atan2(vx, vy))
+
+
+def jambes_ik(c, ecart=0.0):
+    """Pieds posés au sol (ils ne glissent pas), genoux dans l'axe des pieds."""
+    bx, by = 300 + c.get("hanches", 0.0), 880 + c.get("saut", 0.0)
+    for cote, dx2, sg in (("g", -50, -1), ("d", 50, 1)):
+        hx, hy = bx + dx2, by - 10
+        fx, fy = 300 + dx2 + sg * (14 + ecart), SOL
+        dx, dy = fx - hx, fy - hy
+        d = min(math.hypot(dx, dy), LONG_CUISSE + LONG_TIBIA - 0.5)
+        a, b = LONG_CUISSE, LONG_TIBIA
+        x = (a * a - b * b + d * d) / (2 * d)
+        h = math.sqrt(max(0.0, a * a - x * x))
+        ux, uy = dx / max(d, 1e-6), dy / max(d, 1e-6)
+        k1 = (hx + ux * x - uy * h, hy + uy * x + ux * h)
+        k2 = (hx + ux * x + uy * h, hy + uy * x - ux * h)
+        kx, ky = k1 if (k1[0] - 300) * sg > (k2[0] - 300) * sg else k2
+        t1, t2 = _ang(kx - hx, ky - hy), _ang(fx - kx, fy - ky)
+        c["j" + cote] = -t1
+        c["g" + cote] = -t2 + t1
+
+
+def _tempo(t, montee, pause_h, descente, pause_b):
+    per = montee + pause_h + descente + pause_b
+    x = t % per
+    lisse = lambda u: 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, u)))
+    n = int(t // per)
+    if x < montee:
+        return lisse(x / montee), n
+    x -= montee
+    if x < pause_h:
+        return 1.0, n
+    x -= pause_h
+    if x < descente:
+        return 1 - lisse(x / descente), n
+    return 0.0, n
+
+
+POITRINE = {"bg": 16, "cg": -150, "bd": -16, "cd": 150}
+REPOS_POSE = {"bg": 14, "cg": -8, "bd": -14, "cd": 8, "saut": 0, "ecart": 20}
+
+# clé : nom, lieu, matériel, départ (a), effort (b), tempo (montée, pause, descente, pause), consignes
+EXOS = {
+    "jumping": dict(nom="Jumping jacks", materiel="", a=dict(bg=10, cg=-6, bd=-10, cd=6, saut=0, ecart=0),
+                    b=dict(bg=165, cg=8, bd=-165, cd=-8, saut=-18, ecart=95), tempo=(0.35, 0.05, 0.35, 0.05), duree=True,
+                    conseils=["Atterris en douceur, sur l'avant du pied.", "Genoux souples, jamais verrouillés.",
+                              "Trop intense ? Fais-le sans sauter, un pied après l'autre."]),
+    "squat_chaise": dict(nom="Squat sur chaise", materiel="chaise", a=dict(POITRINE, saut=0, ecart=40),
+                         b=dict(POITRINE, saut=150, ecart=40), tempo=(2.2, 0.4, 1.4, 0.6),
+                         conseils=["Assieds-toi doucement, sans te laisser tomber.", "Genoux dans l'axe des pointes de pieds.",
+                                   "Dos droit, poids sur les talons, relève-toi en expirant."]),
+    "press_bouteilles": dict(nom="Développé épaules (bouteilles d'eau)", materiel="bouteilles",
+                             a=dict(bg=92, cg=86, bd=-92, cd=-86, saut=0, ecart=30), b=dict(bg=168, cg=8, bd=-168, cd=-8, saut=0, ecart=30),
+                             tempo=(1.3, 0.3, 2.0, 0.4),
+                             conseils=["Serre le ventre, ne cambre pas le dos.", "Expire en poussant vers le haut.",
+                                       "Redescends lentement, jusqu'aux épaules."]),
+    "lateral_bouteilles": dict(nom="Élévations latérales (bouteilles)", materiel="bouteilles",
+                               a=dict(bg=10, cg=-8, bd=-10, cd=8, saut=0, ecart=30), b=dict(bg=84, cg=-12, bd=-84, cd=12, saut=0, ecart=30),
+                               tempo=(1.3, 0.3, 2.0, 0.4),
+                               conseils=["Bras légèrement fléchis.", "Monte jusqu'aux épaules, pas plus haut.",
+                                         "Épaules basses, loin des oreilles."]),
+    "fente_cote": dict(nom="Fentes latérales", materiel="", a=dict(POITRINE, saut=0, hanches=0, ecart=150),
+                       b=dict(POITRINE, saut=70, hanches=-110, ecart=150), tempo=(1.6, 0.4, 1.4, 0.4), alterne=True,
+                       conseils=["Le genou plié reste au-dessus du pied.", "L'autre jambe reste tendue, pied à plat.",
+                                 "Pousse sur le talon pour revenir au centre."]),
+    "etirement": dict(nom="Étirement des côtés", materiel="", a=dict(bg=165, cg=8, bd=-165, cd=-8, corps=0, ecart=40),
+                      b=dict(bg=165, cg=8, bd=-165, cd=-8, corps=-12, ecart=40), tempo=(2.5, 1.5, 2.5, 0.5), alterne=True,
+                      duree=True,
+                      conseils=["Doucement, sans à-coups.", "Respire profondément.", "Tu dois sentir un étirement, jamais une douleur."]),
+    "curl": dict(nom="Curl haltères", materiel="halteres", a=dict(bg=8, cg=-4, bd=-8, cd=4, saut=0, ecart=30),
+                 b=dict(bg=8, cg=-165, bd=-8, cd=165, saut=0, ecart=30), tempo=(1.2, 0.3, 2.0, 0.4),
+                 conseils=["Coudes collés au corps, ils ne bougent pas.", "On ne balance pas le dos pour monter.",
+                           "Redescends lentement, bras presque tendus."]),
+    "press_assis": dict(nom="Développé épaules assis (banc)", materiel="banc+halteres",
+                        a=dict(bg=92, cg=86, bd=-92, cd=-86, saut=150, ecart=70), b=dict(bg=168, cg=8, bd=-168, cd=-8, saut=150, ecart=70),
+                        tempo=(1.3, 0.3, 2.0, 0.4),
+                        conseils=["Dos bien calé contre le banc.", "Pieds à plat au sol.", "Expire en poussant, sans verrouiller les coudes."]),
+    "lateral": dict(nom="Élévations latérales", materiel="halteres", a=dict(bg=10, cg=-8, bd=-10, cd=8, saut=0, ecart=30),
+                    b=dict(bg=84, cg=-12, bd=-84, cd=12, saut=0, ecart=30), tempo=(1.3, 0.3, 2.0, 0.4),
+                    conseils=["Prends des haltères légers.", "Jusqu'aux épaules, pas plus haut.", "Pas d'élan : contrôle le mouvement."]),
+    "goblet": dict(nom="Goblet squat (kettlebell)", materiel="kettlebell",
+                   a=dict(bg=18, cg=-148, bd=-18, cd=148, saut=0, ecart=45), b=dict(bg=18, cg=-148, bd=-18, cd=148, saut=140, ecart=45),
+                   tempo=(2.2, 0.4, 1.4, 0.5),
+                   conseils=["La kettlebell contre la poitrine.", "Pieds largeur d'épaules, genoux dans l'axe des pieds.",
+                             "Descends tant que ton dos reste droit."]),
+}
+
+
+def periode(exo):
+    return sum(EXOS[exo]["tempo"])
+
+
+def pose(exo, t):
+    """La pose visée (t = secondes depuis le début de l'exercice), l'avancée du geste (0..1) et le n° de répétition."""
+    if exo is None:
+        c = dict(REPOS_POSE)
+        ecart = c.pop("ecart")
+        jambes_ik(c, ecart)
+        return c, 0.0, 0
+    E = EXOS[exo]
+    x, n = _tempo(t, *E["tempo"])
+    a, b = E["a"], E["b"]
+    c = {k: a.get(k, 0.0) + (b.get(k, a.get(k, 0.0)) - a.get(k, 0.0)) * x for k in set(a) | set(b)}
+    if E.get("alterne") and n % 2:
+        for k in ("hanches", "corps"):
+            if k in c:
+                c[k] = -c[k]
+    jambes_ik(c, c.pop("ecart", 0.0))
+    return c, x, n
+
+
+# ================================================================== les séances
+# (nom, description, lieu, échauffement, [(exo, reps ou secondes)], tours, retour au calme)
+PROGRAMMES = {
+    "reveil": ("🌅 Réveil en douceur", "5 min · sans matériel", "maison",
+               [("etirement", 30), ("jumping", 20)], [("squat_chaise", 8), ("lateral_bouteilles", 8)], 1, [("etirement", 30)]),
+    "maison": ("🏠 Corps entier à la maison", "12 min · une chaise et deux bouteilles d'eau", "maison",
+               [("etirement", 30), ("jumping", 30)],
+               [("squat_chaise", 10), ("press_bouteilles", 10), ("fente_cote", 10), ("lateral_bouteilles", 10)], 2,
+               [("etirement", 40)]),
+    "haut": ("💪 Haut du corps à la salle", "12 min · haltères et banc", "salle",
+             [("etirement", 30), ("jumping", 30)], [("curl", 10), ("press_assis", 10), ("lateral", 12)], 3, [("etirement", 40)]),
+    "salle": ("🏋️ Corps entier à la salle", "15 min · kettlebell, haltères, banc", "salle",
+              [("etirement", 30), ("jumping", 30)], [("goblet", 10), ("press_assis", 10), ("curl", 10), ("lateral", 10)], 2,
+              [("etirement", 40)]),
+}
+NIVEAUX = {"doux": (0.7, -1, 45), "normal": (1.0, 0, 35), "costaud": (1.3, 1, 30)}     # reps ×, tours +, repos (s)
+ENCOURAGE = ["Allez, tu gères !", "Super, continue comme ça !", "Je suis avec toi !", "Respire, tu es top !",
+             "Tu fais ça trop bien !", "Encore un effort !", "Magnifique, garde ce rythme !"]
+ENCOURAGE_BRASIER = ["Montre-moi ta flamme !", "Ton énergie monte, je la sens !", "Plus fort que hier !",
+                     "Un vrai guerrier respire avant de frapper !", "Continue, ton aura grandit !"]
+
+
+def plan_seance(prog, niveau="normal"):
+    nom, _d, lieu, echauf, exos, tours, calme = PROGRAMMES[prog]
+    mult, plus, repos = NIVEAUX.get(niveau, NIVEAUX["normal"])
+    tours = max(1, tours + plus)
+    out = [("echauffement", e, n) for e, n in echauf]
+    for t in range(tours):
+        for i, (e, n) in enumerate(exos):
+            n2 = n if EXOS[e].get("duree") else max(4, int(round(n * mult)))
+            if EXOS[e].get("alterne") and n2 % 2:
+                n2 += 1
+            out.append(("exo", e, n2))
+            if not (t == tours - 1 and i == len(exos) - 1):
+                out.append(("repos", None, repos))
+    out += [("calme", e, n) for e, n in calme]
+    return out
+
+
+# ================================================================== les sons (fabriqués ici, gardés en cache)
+SR = 22050
+
+
+def _cache():
+    base = Path_home_cache()
+    d = os.path.join(base, "sport-v1")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def Path_home_cache():
+    if IS_WIN:
+        return os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Viki", "cache")
+    return os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "viki")
+
+
+def _ecrire(path, data, gain=0.6):
+    pic = max(0.001, max(abs(v) for v in data))
+    g = gain / pic
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(b"".join(struct.pack("<h", int(max(-1.0, min(1.0, v * g)) * 32767)) for v in data))
+
+
+def _son(nom):
+    """La liste d'échantillons d'un son."""
+    def ton(f, dur, amort=8.0, carre=False, f2=None):
+        n = int(SR * dur)
+        out, ph = [], 0.0
+        for i in range(n):
+            t = i / SR
+            ff = f if f2 is None else f + (f2 - f) * (i / n)
+            ph += 2 * math.pi * ff / SR
+            s = math.sin(ph)
+            if carre:
+                s = 1.0 if s > 0 else -1.0
+            out.append(s * math.exp(-t * amort) * min(1.0, t / 0.004))
+        return out
+
+    def mix(*parts):
+        n = max(len(p) + int(d * SR) for d, p, g in parts)
+        out = [0.0] * n
+        for d, p, g in parts:
+            o = int(d * SR)
+            for i, v in enumerate(p):
+                out[o + i] += v * g
+        return out
+    if nom == "ding":
+        return mix((0, ton(1318, 0.35, 9), 1.0), (0, ton(1975, 0.3, 11), 0.5))
+    if nom == "bip":
+        return ton(880, 0.16, 7)
+    if nom == "go":
+        return mix((0, ton(1320, 0.4, 5), 1.0), (0, ton(1760, 0.4, 5), 0.6))
+    if nom == "sifflet":
+        n = int(SR * 0.45)
+        return [math.sin(2 * math.pi * (2900 + 120 * math.sin(2 * math.pi * 30 * i / SR)) * i / SR) *
+                min(1.0, (n - i) / (SR * 0.05)) for i in range(n)]
+    if nom == "fin":
+        return mix((0, ton(784, 0.25, 6), 1), (0.12, ton(1046, 0.4, 5), 1))
+    if nom == "bravo":
+        return mix((0, ton(523, 0.3, 4, True), 0.35), (0.15, ton(659, 0.3, 4, True), 0.35), (0.3, ton(784, 0.3, 4, True), 0.35),
+                   (0.45, ton(1046, 0.8, 2.5, True), 0.4), (0.45, ton(523, 0.8, 2.5), 0.6))
+    if nom == "charge":
+        n = int(SR * 1.6)
+        rnd = random.Random(4)
+        out, ph = [], 0.0
+        for i in range(n):
+            x = i / n
+            ph += 2 * math.pi * (180 + 900 * x * x) / SR
+            out.append((math.sin(ph) * 0.7 + rnd.uniform(-0.3, 0.3)) * x)
+        return out
+    if nom == "boum":
+        n = int(SR * 1.0)
+        rnd = random.Random(9)
+        out, ph = [], 0.0
+        for i in range(n):
+            t = i / SR
+            ph += 2 * math.pi * (40 + 200 * math.exp(-t * 12)) / SR
+            out.append(math.sin(ph) * math.exp(-t * 3) + rnd.uniform(-0.25, 0.25) * math.exp(-t * 8))
+        return out
+    if nom == "musique":                                       # une boucle motivante, 128 BPM, 8 mesures
+        b = 60 / 128
+        n = int(SR * b * 32)
+        out = [0.0] * n
+        rnd = random.Random(1)
+        basses = [55, 55, 65.41, 49]
+        accords = [(220, 261.6, 329.6), (220, 261.6, 329.6), (261.6, 329.6, 392), (196, 246.9, 293.7)]
+        for k in range(32):
+            o = int(k * b * SR)
+            for i in range(int(0.22 * SR)):                    # grosse caisse
+                t = i / SR
+                if o + i < n:
+                    out[o + i] += math.sin(2 * math.pi * (50 * t + 120 * (1 - math.exp(-t * 30)) / 30)) * math.exp(-t * 10) * 0.9
+            oh = int((k + 0.5) * b * SR)
+            for i in range(int(0.04 * SR)):                    # charleston
+                if oh + i < n:
+                    out[oh + i] += rnd.uniform(-1, 1) * math.exp(-i / SR * 90) * 0.18
+            f = basses[(k // 8) % 4]
+            for i in range(int(b * 0.9 * SR)):                 # basse
+                t = i / SR
+                if o + i < n:
+                    out[o + i] += (1 if math.sin(2 * math.pi * f * t) > 0 else -1) * math.exp(-t * 3) * 0.12
+            if k % 2 == 1:                                     # petit accord sur les contretemps
+                ac = accords[(k // 8) % 4]
+                for i in range(int(b * 0.35 * SR)):
+                    t = i / SR
+                    if o + i < n:
+                        out[o + i] += sum(math.sin(2 * math.pi * fq * 2 * t) for fq in ac) * math.exp(-t * 9) * 0.05
+        return out
+    return ton(800, 0.05, 40)
+
+
+def chemin_son(nom):
+    p = os.path.join(_cache(), nom + ".wav")
+    if not os.path.exists(p):
+        _ecrire(p, _son(nom), 0.5 if nom == "musique" else 0.6)
+    return p
+
+
+def jouer(comp, nom, volume=0.7):
+    """Joue un son sans bloquer (renvoie le processus, pour pouvoir l'arrêter). Rien si Viki est muette."""
+    try:
+        cfg = getattr(comp, "cfg", {}) or {}
+        if not cfg.get("sons_jeux", True) or (hasattr(comp, "is_muted") and comp.is_muted()):
+            return None
+        p = chemin_son(nom)
+        if IS_WIN:
+            import winsound
+            winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            return None
+        cmd = comp._play_cmd(p) if getattr(comp, "player_cmd", None) else None
+        if not cmd:
+            return None
+        v = max(0.03, min(1.0, float(cfg.get("volume", 0.35)) * volume))
+        if cmd[0] == "pw-play":
+            cmd[2] = f"{v:.2f}"
+        elif cmd[0] == "paplay":
+            cmd[1] = f"--volume={int(v * 65536)}"
+        return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        return None
+
+
+# ================================================================== le coach dessiné
+class _FauxComp:
+    """Ce que le dessin lit sur Viki (émotions, parole…) : ici, c'est la scène qui décide."""
+    def __init__(self):
+        self.cfg = {"mood": 70}
+        self.sleeping = False
+        self.happy_until = self.surprise_until = self.sad_until = self.angry_until = self.blush_until = self.dizzy_until = 0
+        self.react, self.music_playing, self.walk, self.outfit = None, False, None, None
+        self.last_interaction = 1e12
+        self.parle_jusqua = 0
+
+    def _talking(self, now):
+        return now < self.parle_jusqua
+
+    def _mouth_open(self, now):
+        return 0.5 + 0.5 * math.sin(now * 19)
+
+    def geometry(self):
+        raise AttributeError
+
+
+class Coach:
+    def __init__(self, dessin):
+        import perso_dessine as PD
+        self.PD = PD
+        self.c = _FauxComp()
+        self.r = PD.Rendu(self.c, "", {"dessin": dessin, "name": dessin}, choix_arme=lambda _n: "")
+        self.d = self.r.d
+        self.exo, self.t_exo, self.x = None, 0.0, 0.0
+        self.content = False
+        orig = self.d.ajuster_pose
+
+        def aj(c, visage, e, t):
+            orig(c, visage, e, t)
+            p, self.x, _n = pose(self.exo, self.t_exo)
+            c.update(p)
+            if self.exo:
+                visage.update(bouche="grand" if self.x > 0.7 else "sourire", sueur=self.x > 0.5)
+            elif self.content:
+                c.update({"bg": 150, "cg": 10, "bd": -150, "cd": -10})
+                visage.update(yeux="joie", bouche="grand")
+        self.d.ajuster_pose = aj
+
+    def dessiner(self, p, now, cx, bas, h, tenue=""):
+        self.c.outfit = {"_slug": tenue} if tenue else None
+        pm = self.r.frame(now, int(h * self.PD.L / self.PD.H), h, 1.0)
+        x0, y0 = cx - pm.width() / 2, bas - pm.height()
+        s = pm.height() / self.PD.H
+        k = s / 0.6
+
+        def E(q):
+            return QPointF(x0 + ((q.x() - self.PD.L / 2) * 0.9 + self.PD.L / 2) * s, y0 + ((q.y() - self.PD.H) * 0.9 + self.PD.H) * s)
+        A = self.d.articulations()
+        mat = EXOS[self.exo]["materiel"] if self.exo else ""
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 60))
+        p.drawEllipse(QPointF(cx, E(QPointF(300, SOL + 15)).y()), 130 * k, 18 * k)
+        _meubles(p, mat, A, E, k)
+        p.drawPixmap(QRectF(x0, y0, pm.width(), pm.height()), pm, QRectF(pm.rect()))
+        _objets(p, mat, A, E, k)
+        return A, E, k
+
+
+def _meubles(p, mat, A, E, k):
+    b = E(A["bassin"])
+    sol = E(QPointF(300, SOL + 20)).y()
+    assise = E(QPointF(300, 880 + 150 + 20)).y()
+    if "chaise" in mat:
+        p.setPen(QPen(QColor("#3a2416"), 3 * k))
+        p.setBrush(QColor("#9a6a3e"))
+        p.drawRoundedRect(QRectF(b.x() - 90 * k, assise - 230 * k, 180 * k, 150 * k), 12 * k, 12 * k)
+        p.setBrush(QColor("#7a5030"))
+        for dx in (-80, 70):
+            p.drawRect(QRectF(b.x() + dx * k, assise - 90 * k, 12 * k, 100 * k))
+        p.setBrush(QColor("#b07a48"))
+        p.drawRoundedRect(QRectF(b.x() - 110 * k, assise - 8 * k, 220 * k, 26 * k), 8 * k, 8 * k)
+        p.setBrush(QColor("#7a5030"))
+        for dx in (-100, 88):
+            p.drawRect(QRectF(b.x() + dx * k, assise + 18 * k, 12 * k, sol - assise - 18 * k))
+    if "banc" in mat:
+        p.setPen(QPen(QColor("#111"), 3 * k))
+        p.setBrush(QColor("#2b2b33"))
+        p.drawRect(QRectF(b.x() - 14 * k, assise - 260 * k, 28 * k, 260 * k))
+        p.setBrush(QColor("#d7263d"))
+        p.drawRoundedRect(QRectF(b.x() - 70 * k, assise - 300 * k, 140 * k, 190 * k), 16 * k, 16 * k)
+        p.drawRoundedRect(QRectF(b.x() - 150 * k, assise - 10 * k, 300 * k, 34 * k), 12 * k, 12 * k)
+        p.setBrush(QColor("#3a3e4c"))
+        p.drawRect(QRectF(b.x() - 12 * k, assise + 24 * k, 24 * k, sol - assise - 24 * k))
+        p.drawRoundedRect(QRectF(b.x() - 110 * k, sol - 14 * k, 220 * k, 16 * k), 6, 6)
+
+
+def _objets(p, mat, A, E, k):
+    mg, md = E(A["main_g"]), E(A["main_d"])
+    if "halteres" in mat:
+        for q in (mg, md):
+            p.save()
+            p.translate(q)
+            p.setPen(QPen(QColor("#111"), 2.5))
+            p.setBrush(QColor("#555b66"))
+            p.drawRoundedRect(QRectF(-24 * k, -5 * k, 48 * k, 10 * k), 4, 4)
+            p.setBrush(QColor("#2fb8ff"))
+            for sg in (-1, 1):
+                p.drawRoundedRect(QRectF(sg * 24 * k - 9 * k, -16 * k, 18 * k, 32 * k), 5, 5)
+            p.restore()
+    if "bouteilles" in mat:
+        for q in (mg, md):
+            p.save()
+            p.translate(q)
+            p.setPen(QPen(QColor("#1a4a6a"), 2.5))
+            p.setBrush(QColor(159, 224, 255, 210))
+            p.drawRoundedRect(QRectF(-13 * k, -40 * k, 26 * k, 70 * k), 9 * k, 9 * k)
+            p.setBrush(QColor("#2f7fd0"))
+            p.drawRect(QRectF(-7 * k, -50 * k, 14 * k, 12 * k))
+            p.restore()
+    if "kettlebell" in mat:
+        c = QPointF((mg.x() + md.x()) / 2, (mg.y() + md.y()) / 2 + 30 * k)
+        p.setPen(QPen(QColor("#111"), 9 * k))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(c.x() - 26 * k, c.y() - 58 * k, 52 * k, 56 * k), 0, 180 * 16)
+        p.setPen(QPen(QColor("#111"), 3))
+        p.setBrush(QColor("#3a3e4c"))
+        p.drawEllipse(c, 44 * k, 40 * k)
+
+
+# ================================================================== le décor
+def _police(px, gras=True):
+    f = QFont()
+    f.setFamilies(["Inter Display", "Inter", "Noto Sans", "DejaVu Sans", "Segoe UI", "Arial"])
+    f.setPixelSize(max(1, int(px)))
+    f.setWeight(QFont.Weight.Black if gras else QFont.Weight.Bold)
+    return f
+
+
+def texte(p, s, x, y, px, col="#ffffff", contour="#1a0826", align="l", alpha=1.0, gras=True, ep=None):
+    f = _police(px, gras)
+    tw = QFontMetricsF(f).horizontalAdvance(s)
+    if align == "c":
+        x -= tw / 2
+    elif align == "r":
+        x -= tw
+    path = QPainterPath()
+    path.addText(QPointF(x, y), f, s)
+    p.save()
+    p.setOpacity(max(0.0, min(1.0, alpha)))
+    if contour:
+        p.setPen(QPen(QColor(contour), ep or max(3, px * 0.12), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(QColor(contour))
+        p.drawPath(path)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(col))
+    p.drawPath(path)
+    p.restore()
+    return tw
+
+
+def decor_salle(p, t):
+    g = QLinearGradient(0, 0, 0, H0)
+    g.setColorAt(0, QColor("#1b1d26"))
+    g.setColorAt(1, QColor("#2a2d3a"))
+    p.fillRect(QRectF(0, 0, W0, H0), QBrush(g))
+    p.setPen(QPen(QColor(255, 255, 255, 14), 2))
+    for x in range(0, W0, 160):
+        p.drawLine(x, 0, x, 520)
+    p.fillRect(QRectF(0, 140, W0, 230), QColor(120, 160, 220, 22))
+    p.setPen(QPen(QColor(200, 220, 255, 40), 3))
+    p.drawRect(QRectF(0, 140, W0, 230))
+    for i in range(4):
+        p.setPen(QPen(QColor(255, 255, 255, 18), 18))
+        p.drawLine(160 + i * 300, 360, 260 + i * 300, 150)
+    glow = 0.85 + 0.15 * math.sin(t * 5)
+    texte(p, "VIKI GYM", 640, 110, 50, col=QColor(255, 111, 191).name(), contour=QColor(255, 46, 154, int(120 * glow)).name(QColor.NameFormat.HexArgb))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#3a3e4c"))
+    p.drawRoundedRect(QRectF(40, 410, 300, 22), 6, 6)
+    p.drawRoundedRect(QRectF(40, 470, 300, 22), 6, 6)
+    cols = ["#2fb8ff", "#ff5fa8", "#ffd36a", "#7be27b", "#b9a7ff"]
+    for row, y in enumerate((398, 458)):
+        for i in range(5):
+            p.setPen(QPen(QColor("#111"), 2))
+            p.setBrush(QColor(cols[(i + row) % 5]))
+            p.drawEllipse(QPointF(70 + i * 58, y), 15 + row * 3, 15 + row * 3)
+    # kettlebells et tapis à droite
+    for i, col in enumerate(("#d7263d", "#3a3e4c", "#2fb8ff")):
+        cx = 1010 + i * 70
+        p.setPen(QPen(QColor("#111"), 6))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(cx - 16, 470, 32, 34), 0, 180 * 16)
+        p.setPen(QPen(QColor("#111"), 2))
+        p.setBrush(QColor(col))
+        p.drawEllipse(QPointF(cx, 512), 26, 24)
+    g2 = QLinearGradient(0, 520, 0, H0)
+    g2.setColorAt(0, QColor("#30333f"))
+    g2.setColorAt(1, QColor("#17181f"))
+    p.fillRect(QRectF(0, 530, W0, H0 - 530), QBrush(g2))
+    p.setPen(QPen(QColor(255, 255, 255, 18), 2))
+    for x in range(-400, W0 + 400, 120):
+        p.drawLine(QPointF(W0 / 2 + (x - W0 / 2) * 0.55, 530), QPointF(x, H0))
+
+
+def decor_maison(p, t):
+    p.fillRect(QRectF(0, 0, W0, H0), QColor("#f3d9c4"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#ecc9ad"))
+    for x in range(0, W0, 46):
+        p.drawRect(QRectF(x, 0, 18, 540))
+    g = QLinearGradient(0, 80, 0, 380)
+    g.setColorAt(0, QColor("#8fd3ff"))
+    g.setColorAt(1, QColor("#ffe7c2"))
+    p.setPen(QPen(QColor("#ffffff"), 14))
+    p.setBrush(QBrush(g))
+    p.drawRect(QRectF(860, 90, 300, 280))
+    p.setPen(QPen(QColor("#ffffff"), 8))
+    p.drawLine(1010, 90, 1010, 370)
+    p.drawLine(860, 230, 1160, 230)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(255, 255, 255, 200))
+    p.drawEllipse(QPointF(900 + (t * 8) % 260, 150), 34, 14)
+    p.setBrush(QColor("#c46a3c"))
+    p.drawRoundedRect(QRectF(80, 440, 90, 90), 12, 12)
+    p.setBrush(QColor("#3f9a52"))
+    for a in range(-60, 70, 24):
+        p.save()
+        p.translate(125, 440)
+        p.rotate(a + 4 * math.sin(t * 1.5 + a))
+        p.drawEllipse(QRectF(-14, -150, 28, 150))
+        p.restore()
+    p.setPen(QPen(QColor("#5b3a6e"), 3))
+    p.setBrush(QColor("#8a5fa8"))
+    p.drawRoundedRect(QRectF(220, 380, 360, 150), 30, 30)
+    p.setBrush(QColor("#9d74bb"))
+    p.drawRoundedRect(QRectF(250, 420, 140, 70), 18, 18)
+    p.drawRoundedRect(QRectF(410, 420, 140, 70), 18, 18)
+    pul = 1 + 0.08 * math.exp(-((t * 128 / 60) % 1) * 8)
+    p.setPen(QPen(QColor("#111"), 3))
+    p.setBrush(QColor("#2b2b33"))
+    p.drawRoundedRect(QRectF(1150, 430, 70, 100), 10, 10)
+    p.setBrush(QColor("#555b66"))
+    p.drawEllipse(QPointF(1185, 495), 22 * pul, 22 * pul)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#c99263"))
+    p.drawRect(QRectF(0, 530, W0, H0 - 530))
+    p.setPen(QPen(QColor(120, 70, 40, 80), 2))
+    for y in range(545, H0, 30):
+        p.drawLine(0, y, W0, y)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#40c4b0"))
+    p.drawRoundedRect(QRectF(W0 / 2 - 230, 610, 460, 80), 30, 30)
+
+
+def aura(p, t, cx, bas, haut, a):
+    if a < 0.02:
+        return
+    rnd = random.Random(int(t * 14))
+    for col, k in ((QColor(90, 120, 255, int(80 * a)), 1.0), (QColor(120, 230, 255, int(120 * a)), 0.75),
+                   (QColor(235, 250, 255, int(160 * a)), 0.5)):
+        pts = []
+        for i in range(24):
+            ang = math.pi * 2 * i / 24
+            r = 1.0 + (0.22 * rnd.random() if math.sin(ang) < 0 else 0.05 * rnd.random())
+            x = cx + math.cos(ang) * (150 + 50 * a) * k * r
+            y = (haut + bas) / 2 + math.sin(ang) * (bas - haut) / 2 * 1.08 * k * r
+            if math.sin(ang) < -0.3:
+                y -= (40 + 110 * rnd.random()) * a * k
+            pts.append(QPointF(x, y))
+        path = QPainterPath(pts[0])
+        for i in range(len(pts)):
+            a1, a2 = pts[i], pts[(i + 1) % len(pts)]
+            path.quadTo(a1, QPointF((a1.x() + a2.x()) / 2, (a1.y() + a2.y()) / 2))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(col)
+        p.drawPath(path)
+    if a > 0.6:
+        p.setPen(QPen(QColor(220, 250, 255, 230), 4))
+        for j in range(4):
+            x0, y0 = cx + rnd.uniform(-1, 1) * 200, rnd.uniform(haut, bas)
+            q = [QPointF(x0, y0)]
+            for s in range(4):
+                q.append(QPointF(q[-1].x() + rnd.uniform(-26, 26), q[-1].y() + rnd.uniform(20, 46)))
+            for u, v in zip(q, q[1:]):
+                p.drawLine(u, v)
+
+
+# ================================================================== la scène
+class Scene(QWidget):
+    """Le coach, le décor et les compteurs. C'est elle qui mène la séance (minuterie, répétitions, sons)."""
+
+    def __init__(self, fen):
+        super().__init__()
+        self.fen = fen
+        self.setMinimumSize(640, 360)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.coach = None
+        self.lieu = "maison"
+        self.horloge = 0.0             # temps de séance (s'arrête en pause)
+        self._t_reel = time.monotonic()
+        self.pause = False
+        self.plan, self.i, self.t_etape = [], -1, 0.0
+        self.reps, self.combo, self.xp, self.xp_seance, self.reps_total = 0, 0, 0, 0, 0
+        self.pulse_t = -9
+        self.bulle, self.bulle_t = "", -9
+        self.fini = False
+        self.a_aura, self.mode_bra = 0.0, False
+        self.flash_t = -9
+        self.tm = QTimer(self)
+        self.tm.timeout.connect(self._tic)
+
+    # --- conduite de la séance
+    def demarrer(self, plan, coach, lieu):
+        self.plan, self.coach, self.lieu = plan, coach, lieu
+        self.i, self.t_etape, self.horloge = -1, 0.0, 0.0
+        self.reps = self.combo = self.xp_seance = self.reps_total = 0
+        self.fini, self.mode_bra, self.a_aura = False, False, 0.0
+        self.compte = 3.5                # 3, 2, 1, c'est parti
+        self._dernier_bip = 4
+        self._t_reel = time.monotonic()
+        self.tm.start(33)
+
+    def etape(self):
+        return self.plan[self.i] if 0 <= self.i < len(self.plan) else None
+
+    def suivant(self):
+        self.i += 1
+        self.t_etape, self.reps, self.rep_vue = 0.0, 0, 0
+        e = self.etape()
+        if e is None:
+            self.terminer()
+            return
+        typ, exo, n = e
+        self.coach.exo = exo if typ != "repos" else None
+        self.coach.t_exo = 0.0
+        self.coach.content = False
+        if typ == "repos":
+            self.dire(tr("Repos ! Respire, bois une gorgée d'eau."), 3)
+            jouer(self.fen.comp, "fin")
+        else:
+            self.dire(tr(EXOS[exo]["conseils"][0]), 4)
+            jouer(self.fen.comp, "sifflet", 0.5)
+        self.fen.maj_boutons()
+
+    def passer(self):
+        self.combo = 0
+        self.suivant()
+
+    def terminer(self):
+        self.fini, self.pause = True, False
+        self.coach.exo, self.coach.content = None, True
+        self.coach.c.react = ("salut", self._now())
+        jouer(self.fen.comp, "bravo")
+        self.dire(tr("Bravo ! Séance terminée, tu peux être fier de toi."), 6)
+        self.fen.seance_finie(self)
+
+    def dire(self, s, duree=3.0):
+        self.bulle, self.bulle_t, self.bulle_d = s, self.horloge, duree
+        self.coach.c.parle_jusqua = self._now() + min(1.6, duree * 0.5)
+
+    def _now(self):
+        return 100.0 + self.horloge
+
+    def _tic(self):
+        maint = time.monotonic()
+        dt = min(0.1, maint - self._t_reel)
+        self._t_reel = maint
+        if not self.pause and not self.fini:
+            self.horloge += dt
+            if self.compte > 0:
+                self.compte -= dt
+                c = math.ceil(self.compte)
+                if c < self._dernier_bip and c >= 1:
+                    self._dernier_bip = c
+                    jouer(self.fen.comp, "bip")
+                if self.compte <= 0:
+                    jouer(self.fen.comp, "go")
+                    self.suivant()
+            else:
+                self._avancer(dt)
+        elif self.fini:
+            self.horloge += dt
+        self.update()
+
+    def _avancer(self, dt):
+        e = self.etape()
+        if e is None:
+            return
+        typ, exo, n = e
+        self.t_etape += dt
+        if typ == "repos":
+            if self.t_etape >= n:
+                self.suivant()
+            elif n - self.t_etape < 3.05 and int(n - self.t_etape + 1) != getattr(self, "_bip_repos", -1):
+                self._bip_repos = int(n - self.t_etape + 1)
+                jouer(self.fen.comp, "bip")
+            return
+        self.coach.t_exo = self.t_etape
+        E = EXOS[exo]
+        if E.get("duree"):
+            if self.t_etape >= n:
+                jouer(self.fen.comp, "fin")
+                self.suivant()
+            return
+        per = periode(exo)
+        faites = int((self.t_etape - E["tempo"][0] - E["tempo"][1] * 0.5) // per) + 1 if self.t_etape > E["tempo"][0] else 0
+        if faites > self.reps:
+            self.reps = min(faites, n)
+            self.reps_total += 1
+            self.combo += 1
+            gain = 10 if self.mode_bra else 5
+            self.xp_seance += gain
+            self.pulse_t = self.horloge
+            jouer(self.fen.comp, "ding", 0.6)
+            reste = n - self.reps
+            brasier = self.fen.coach_nom == "brasier"
+            if brasier and not self.mode_bra and self.combo >= 30:
+                self.mode_bra, self.flash_t = True, self.horloge
+                jouer(self.fen.comp, "boum")
+                self.dire(tr("MODE BRASIER ! Double XP jusqu'à la fin !"), 3)
+            elif brasier and self.combo == 22:
+                jouer(self.fen.comp, "charge", 0.5)
+            elif reste == 2:
+                self.dire(tr("Plus que deux !"), 2)
+            elif reste == 0:
+                self.dire(tr("Bien joué !"), 2)
+            elif self.reps % 3 == 0:
+                pool = ENCOURAGE_BRASIER if brasier and random.random() < 0.6 else ENCOURAGE
+                if random.random() < 0.5:
+                    self.dire(tr(random.choice(E["conseils"])), 3)
+                else:
+                    self.dire(tr(random.choice(pool)), 2.5)
+        if self.reps >= n and (self.t_etape % per) < 0.2 + dt:
+            self.suivant()
+
+    # --- dessin
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor("#100c18"))
+        s = min(self.width() / W0, self.height() / H0)
+        p.translate((self.width() - W0 * s) / 2, (self.height() - H0 * s) / 2)
+        p.scale(s, s)
+        p.setClipRect(QRectF(0, 0, W0, H0))
+        t = self.horloge
+        try:
+            self._dessiner(p, t)
+        except Exception:
+            pass
+        p.end()
+
+    def _dessiner(self, p, t):
+        e = self.etape()
+        brasier = self.fen.coach_nom == "brasier"
+        cible = 0.0
+        if brasier:
+            cible = 1.0 if self.mode_bra else min(0.9, self.combo / 30.0) if self.combo >= 8 else 0.0
+        self.a_aura += (cible - self.a_aura) * 0.05
+        (decor_salle if self.lieu == "salle" else decor_maison)(p, t)
+        if self.coach is None:
+            return
+        if brasier and self.a_aura > 0.02:
+            p.fillRect(QRectF(0, 0, W0, H0), QColor(40, 70, 180, int(60 * self.a_aura)))
+            aura(p, t, W0 / 2, 690, 120, self.a_aura)
+        self.coach.dessiner(p, self._now(), W0 / 2, 692, 580)
+        # --- le haut : nom de l'exercice
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(10, 8, 20, 185))
+        p.drawRoundedRect(QRectF(24, 20, 560, 96), 22, 22)
+        if self.compte > 0:
+            titre, sous = tr("Prépare-toi…"), tr("Mets-toi face à l'écran, de la place autour de toi")
+        elif self.fini:
+            titre, sous = tr("Séance terminée !"), ""
+        elif e:
+            typ, exo, n = e
+            if typ == "repos":
+                titre = tr("Repos")
+                nxt = next((x for x in self.plan[self.i + 1:] if x[0] != "repos"), None)
+                sous = tr("Ensuite :") + " " + tr(EXOS[nxt[1]]["nom"]) if nxt else ""
+            else:
+                titre = tr(EXOS[exo]["nom"])
+                sous = {"echauffement": tr("Échauffement"), "calme": tr("Retour au calme")}.get(typ, "")
+                nb_exo = sum(1 for x in self.plan if x[0] == "exo")
+                if typ == "exo":
+                    k = sum(1 for x in self.plan[:self.i + 1] if x[0] == "exo")
+                    sous = tr("Exercice") + f" {k}/{nb_exo}"
+        else:
+            titre, sous = "", ""
+        texte(p, titre, 48, 72, 40 if len(titre) < 26 else 30, contour=None)
+        if sous:
+            texte(p, sous, 50, 102, 20, col="#cfd3ff", contour=None, gras=False)
+        # barre de séance
+        fait = max(0, self.i) / max(1, len(self.plan))
+        p.setBrush(QColor(255, 255, 255, 40))
+        p.drawRoundedRect(QRectF(24, H0 - 30, W0 - 48, 12), 6, 6)
+        p.setBrush(QColor("#ff5fa8" if self.lieu == "maison" else "#3fd0ff"))
+        p.drawRoundedRect(QRectF(24, H0 - 30, (W0 - 48) * (1.0 if self.fini else fait), 12), 6, 6)
+        # combo et XP
+        p.setBrush(QColor(10, 8, 20, 185))
+        p.drawRoundedRect(QRectF(24, 130, 250, 60), 20, 20)
+        texte(p, f"COMBO x{self.combo}", 44, 172, 30, col="#ffd36a", contour=None)
+        p.drawRoundedRect(QRectF(24, 200, 250, 44), 16, 16)
+        niv, dans, besoin = niveau_xp(self.fen.xp_total() + self.xp_seance)
+        p.setBrush(QColor("#7be27b"))
+        p.drawRoundedRect(QRectF(34, 212, 230 * dans / besoin, 20), 10, 10)
+        texte(p, tr("NIVEAU") + f" {niv} · +{self.xp_seance} XP", 149, 228, 16, contour="#1a0826", align="c", gras=False, ep=4)
+        # compteur à droite
+        if e and self.compte <= 0 and not self.fini:
+            typ, exo, n = e
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(10, 8, 20, 185))
+            if typ == "repos" or EXOS[exo].get("duree"):
+                reste = max(0.0, n - self.t_etape)
+                self._anneau(p, W0 - 140, 120, 90, reste / max(1, n), "#2fb8ff" if typ == "repos" else "#ffd36a",
+                             f"{int(math.ceil(reste))}", tr("secondes"))
+            else:
+                p.drawRoundedRect(QRectF(W0 - 280, 20, 256, 170), 26, 26)
+                k = 1 + 0.25 * math.exp(-(self.horloge - self.pulse_t) * 8)
+                col = "#3fd0ff" if self.lieu == "salle" else "#ff5fa8"
+                texte(p, f"{self.reps}", W0 - 196, 140, 112 * k, col=col, contour="#ffffff", align="c", ep=6)
+                texte(p, f"/ {n}", W0 - 96, 140, 44, contour=None, align="c")
+                texte(p, tr("RÉPÉTITIONS"), W0 - 152, 172, 18, col="#cfd3ff", contour=None, align="c", gras=False)
+                if t - self.pulse_t < 0.6:
+                    texte(p, f"+{10 if self.mode_bra else 5} XP", W0 / 2 + 180, 300 - 90 * (t - self.pulse_t), 32,
+                          col="#7be27b", alpha=1 - (t - self.pulse_t) / 0.6)
+        # compte à rebours
+        if self.compte > 0 and not self.fini:
+            c = max(1, math.ceil(self.compte))
+            frac = c - self.compte
+            texte(p, str(c), W0 / 2, 400, 240 * (1 + 0.3 * (1 - frac)), col="#ffffff", contour="#1a0826", align="c", ep=14,
+                  alpha=0.95)
+        # bulle du coach
+        if self.bulle and self.horloge - self.bulle_t < self.bulle_d:
+            a = min(1.0, (self.horloge - self.bulle_t) / 0.2, (self.bulle_d - (self.horloge - self.bulle_t)) / 0.3)
+            self._bulle(p, 300, 250, self.bulle, a)
+        # sécurité
+        texte(p, tr("Douleur ? Arrête-toi : « J'ai mal » ci-dessous."), W0 - 30, H0 - 44, 15, col="#ffffff", contour="#1a0826",
+              align="r", gras=False, ep=4)
+        if self.mode_bra:
+            texte(p, "MODE BRASIER", W0 / 2, 520, 70 * (1 + 0.05 * math.sin(t * 10)), col="#e6fbff", contour="#0b2a6b", align="c")
+        if t - self.flash_t < 0.25:
+            p.fillRect(QRectF(0, 0, W0, H0), QColor(220, 245, 255, int(200 * (1 - (t - self.flash_t) / 0.25))))
+        if self.fini:
+            texte(p, tr("BRAVO !"), W0 / 2, 330, 150, col="#ffd36a", contour="#1a0826", align="c", ep=14)
+            rnd = random.Random(7)
+            for i in range(70):
+                x = rnd.uniform(0, W0)
+                y = (rnd.uniform(-300, 0) + (t - getattr(self, "_t_fin", t)) * rnd.uniform(200, 450)) % (H0 + 300) - 100
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(rnd.choice(["#ff5fa8", "#ffd36a", "#2fb8ff", "#7be27b"])))
+                p.drawRect(QRectF(x, y, 12, 18))
+        if self.pause:
+            p.fillRect(QRectF(0, 0, W0, H0), QColor(10, 8, 20, 150))
+            texte(p, tr("PAUSE"), W0 / 2, H0 / 2 + 30, 110, align="c")
+
+    def _anneau(self, p, cx, cy, r, frac, col, txt, sous):
+        p.setPen(QPen(QColor(255, 255, 255, 40), 14))
+        p.setBrush(QColor(10, 8, 20, 185))
+        p.drawEllipse(QPointF(cx, cy), r, r)
+        p.setPen(QPen(QColor(col), 14, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), 90 * 16, int(360 * 16 * frac))
+        texte(p, txt, cx, cy + r * 0.28, r * 0.8, contour=None, align="c")
+        texte(p, sous, cx, cy + r * 0.62, r * 0.22, col="#cfd3ff", contour=None, align="c", gras=False)
+        p.setPen(Qt.PenStyle.NoPen)
+
+    def _bulle(self, p, x, y, s, a):
+        f = _police(28, False)
+        fm = QFontMetricsF(f)
+        mots, lignes, cur = s.split(), [], ""
+        for m in mots:
+            if fm.horizontalAdvance((cur + " " + m).strip()) > 420:
+                lignes.append(cur)
+                cur = m
+            else:
+                cur = (cur + " " + m).strip()
+        lignes.append(cur)
+        w = max(fm.horizontalAdvance(l) for l in lignes) + 44
+        h = 26 + 36 * len(lignes)
+        y = y - h
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(x, y, w, h), 22, 22)
+        bec = QPainterPath()
+        bec.moveTo(x + w - 70, y + h - 2)
+        bec.lineTo(x + w - 20, y + h + 34)
+        bec.lineTo(x + w - 30, y + h - 2)
+        p.save()
+        p.setOpacity(max(0.0, min(1.0, a)))
+        p.setPen(QPen(QColor("#1a0826"), 4))
+        p.setBrush(QColor("#ffffff"))
+        p.drawPath(path.united(bec))
+        p.restore()
+        for i, l in enumerate(lignes):
+            texte(p, l, x + 22, y + 46 + 36 * i, 28, col="#1a0826", contour=None, alpha=a, gras=False)
+
+
+def niveau_xp(xp):
+    """(niveau, xp dans ce niveau, xp à atteindre) : chaque niveau demande un peu plus que le précédent."""
+    niv, besoin = 1, 200
+    while xp >= besoin:
+        xp -= besoin
+        niv += 1
+        besoin = int(besoin * 1.15)
+    return niv, xp, besoin
+
+
+# ================================================================== la fenêtre
+CSS_SPORT = """
+QPushButton#prog { background: #26232d; border: 1px solid #3a3644; border-radius: 12px; color: #ece9f2;
+                   text-align: left; padding: 10px 12px; font-size: 14px; }
+QPushButton#prog:hover { border-color: #ff5fa8; }
+QPushButton#choix { background: #26232d; border: 1px solid #3a3644; border-radius: 10px; color: #ece9f2; padding: 8px 10px; }
+QPushButton#choix:checked { background: #3a2a4f; border-color: #ff5fa8; color: white; font-weight: 700; }
+QPushButton#ctrl { background: #26232d; border: 1px solid #3a3644; border-radius: 10px; color: #ece9f2; padding: 8px 14px; }
+QPushButton#mal { background: #4a1f2a; border: 1px solid #ff4d5e; border-radius: 10px; color: #ffd6da; padding: 8px 14px; }
+"""
+
+
+class SportWin(_Fenetre):
+    def __init__(self, comp):
+        super().__init__(comp, "💪 " + tr("Sport"), 980, 700)
+        self.setStyleSheet(self.styleSheet() + CSS_SPORT)
+        self.setMinimumSize(720, 560)
+        self.cfg = comp.cfg
+        self.coach_nom = self.cfg.get("sport_coach", "viki")
+        self.lieu = self.cfg.get("sport_lieu", "maison")
+        self.niveau = self.cfg.get("sport_niveau", "normal")
+        self.zone = QVBoxLayout()
+        self.lay.addLayout(self.zone, 1)
+        self.scene = None
+        self.musique = None
+        self.t_mus = QTimer(self)
+        self.t_mus.timeout.connect(self._boucle_musique)
+        self.prog = None
+
+    def xp_total(self):
+        return int(self.cfg.get("sport_xp", 0))
+
+    # --- accueil : lieu, coach, niveau, séances
+    def remplir(self):
+        if self.scene is not None:
+            return
+        _vider(self.zone)
+        log = self.cfg.get("sport_log", [])
+        niv, dans, besoin = niveau_xp(self.xp_total())
+        l = QLabel(tr("Choisis où tu t'entraînes et ton coach : il fait chaque geste devant toi, lentement et "
+                      "correctement. Fais-le en même temps !") + f"  ·  {tr('Niveau')} {niv} · {len(log)} " + tr("séance(s)"))
+        l.setObjectName("desc")
+        l.setWordWrap(True)
+        self.zone.addWidget(l)
+        g = QGridLayout()
+        g.setHorizontalSpacing(8)
+        self._groupe(g, 0, tr("Où ?"), [("maison", "🏠 " + tr("À la maison")), ("salle", "🏋️ " + tr("À la salle"))],
+                     self.lieu, self._set_lieu)
+        self._groupe(g, 1, tr("Coach"), [("viki", "💜 Viki"), ("brasier", "🔥 Brasier")], self.coach_nom, self._set_coach)
+        self._groupe(g, 2, tr("Niveau"), [("doux", tr("Doux")), ("normal", tr("Normal")), ("costaud", tr("Costaud"))],
+                     self.niveau, self._set_niveau)
+        self.zone.addLayout(g)
+        for k, (nom, desc, lieu, *_r) in PROGRAMMES.items():
+            if lieu != self.lieu:
+                continue
+            b = QPushButton(f"{tr(nom)}\n{tr(desc)}")
+            b.setObjectName("prog")
+            b.setMinimumHeight(56)
+            b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            b.clicked.connect(lambda _c=False, k=k: self.lancer(k))
+            self.zone.addWidget(b)
+        a = QLabel(tr("Chaque séance commence par un échauffement et finit par des étirements. Bois de l'eau, garde "
+                      "le dos droit, et si ça fait mal (pas juste « dur »), arrête-toi. En cas de problème de santé, "
+                      "demande d'abord l'avis d'un médecin."))
+        a.setObjectName("petit")
+        a.setWordWrap(True)
+        self.zone.addWidget(a)
+        self.zone.addStretch()
+
+    def _groupe(self, g, ligne, titre, choix, actuel, fn):
+        lab = QLabel(titre)
+        lab.setObjectName("desc")
+        g.addWidget(lab, ligne, 0)
+        for i, (k, txt) in enumerate(choix):
+            b = QPushButton(txt)
+            b.setObjectName("choix")
+            b.setCheckable(True)
+            b.setChecked(k == actuel)
+            b.clicked.connect(lambda _c=False, k=k: fn(k))
+            g.addWidget(b, ligne, 1 + i)
+
+    def _set_lieu(self, k):
+        self.lieu = self.cfg["sport_lieu"] = k
+        self._sauver()
+        self.remplir()
+
+    def _set_coach(self, k):
+        self.coach_nom = self.cfg["sport_coach"] = k
+        self._sauver()
+        self.remplir()
+
+    def _set_niveau(self, k):
+        self.niveau = self.cfg["sport_niveau"] = k
+        self._sauver()
+        self.remplir()
+
+    def _sauver(self):
+        try:
+            self.comp.save_cfg()
+        except Exception:
+            try:
+                from compagnon import save_config
+                save_config(self.cfg)
+            except Exception:
+                pass
+
+    # --- la séance
+    def lancer(self, prog):
+        self.prog = prog
+        _vider(self.zone)
+        self.scene = Scene(self)
+        self.zone.addWidget(self.scene, 1)
+        bas = QHBoxLayout()
+        self.b_pause = QPushButton("⏸ " + tr("Pause"))
+        self.b_passer = QPushButton("⏭ " + tr("Passer"))
+        self.b_musique = QPushButton("🎵 " + tr("Musique"))
+        self.b_mal = QPushButton("😣 " + tr("J'ai mal"))
+        self.b_stop = QPushButton("✕ " + tr("Arrêter"))
+        for b in (self.b_pause, self.b_passer, self.b_musique, self.b_stop):
+            b.setObjectName("ctrl")
+        self.b_mal.setObjectName("mal")
+        self.b_musique.setCheckable(True)
+        self.b_musique.setChecked(self.cfg.get("sport_musique", True))
+        self.b_pause.clicked.connect(self._pause)
+        self.b_passer.clicked.connect(lambda: self.scene.passer())
+        self.b_musique.clicked.connect(self._musique)
+        self.b_mal.clicked.connect(self._mal)
+        self.b_stop.clicked.connect(self.arreter)
+        for b in (self.b_pause, self.b_passer, self.b_musique):
+            bas.addWidget(b)
+        bas.addStretch()
+        bas.addWidget(self.b_mal)
+        bas.addWidget(self.b_stop)
+        self.zone.addLayout(bas)
+        coach = Coach("brasier" if self.coach_nom == "brasier" else "viki")
+        self.scene.demarrer(plan_seance(prog, self.niveau), coach, PROGRAMMES[prog][2])
+        self.debut = time.time()
+        if self.b_musique.isChecked():
+            self._musique_on()
+
+    def maj_boutons(self):
+        pass
+
+    def _pause(self):
+        if not self.scene:
+            return
+        self.scene.pause = not self.scene.pause
+        self.b_pause.setText(("▶ " + tr("Reprendre")) if self.scene.pause else ("⏸ " + tr("Pause")))
+        if self.scene.pause:
+            self._musique_off()
+        elif self.b_musique.isChecked():
+            self._musique_on()
+
+    def _musique(self):
+        self.cfg["sport_musique"] = self.b_musique.isChecked()
+        if self.b_musique.isChecked():
+            self._musique_on()
+        else:
+            self._musique_off()
+
+    def _musique_on(self):
+        self._musique_off()
+        self.musique = jouer(self.comp, "musique", 0.35)
+        self.t_mus.start(int(60 / 128 * 32 * 1000))
+
+    def _boucle_musique(self):
+        if self.scene and not self.scene.pause and not self.scene.fini and self.b_musique.isChecked():
+            self.musique = jouer(self.comp, "musique", 0.35)
+        else:
+            self.t_mus.stop()
+
+    def _musique_off(self):
+        self.t_mus.stop()
+        try:
+            if self.musique and self.musique.poll() is None:
+                self.musique.terminate()
+        except Exception:
+            pass
+        self.musique = None
+
+    def _mal(self):
+        if not self.scene:
+            return
+        self.scene.pause = True
+        self._musique_off()
+        self.scene.dire(tr("Stop ! On arrête cet exercice. Repose-toi, respire calmement. Si la douleur continue, "
+                           "parles-en à un médecin."), 8)
+        self.b_pause.setText("▶ " + tr("Reprendre"))
+        self.scene.combo = 0
+        e = self.scene.etape()
+        if e and e[0] != "repos":                   # l'exercice qui fait mal est sauté à la reprise
+            self.scene.plan = self.scene.plan[:self.scene.i] + [("repos", None, 60)] + \
+                [x for x in self.scene.plan[self.scene.i + 1:] if x[1] != e[1]]
+            self.scene.i -= 1
+            self.scene.pause = False
+            self.scene.suivant()
+            self.scene.pause = True
+
+    def seance_finie(self, scene):
+        self._musique_off()
+        minutes = max(1, int((time.time() - self.debut) / 60))
+        self.cfg.setdefault("sport_log", []).append({"date": datetime.date.today().isoformat(), "prog": self.prog,
+                                                     "min": minutes, "reps": scene.reps_total, "xp": scene.xp_seance})
+        self.cfg["sport_log"] = self.cfg["sport_log"][-200:]
+        avant = niveau_xp(self.xp_total())[0]
+        self.cfg["sport_xp"] = self.xp_total() + scene.xp_seance + 50
+        apres = niveau_xp(self.xp_total())[0]
+        self._sauver()
+        scene._t_fin = scene.horloge
+        msg = tr("Séance finie") + f" : {minutes} min, {scene.reps_total} " + tr("répétitions") + f", +{scene.xp_seance + 50} XP."
+        if apres > avant:
+            msg += " " + tr("Niveau") + f" {apres} !"
+        try:
+            self.comp.say(msg)
+        except Exception:
+            pass
+        self.b_passer.setEnabled(False)
+        self.b_pause.setEnabled(False)
+        self.b_stop.setText("✓ " + tr("Terminer"))
+
+    def arreter(self):
+        self._musique_off()
+        if self.scene:
+            self.scene.tm.stop()
+        self.scene = None
+        self.remplir()
+
+    def fermer(self):
+        self.arreter()
+        self.hide()

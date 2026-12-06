@@ -1,8 +1,8 @@
 {
-  "name": "Pyjama",
-  "quand": "nuit",
+  "name": "Tenue de Noël",
+  "quand": "noel",
   "image": "character.png",
-  "hitmask": "hitmask.png",
+  "hitmask": "character.png",
   "eyes": [
     {
       "x": 251,

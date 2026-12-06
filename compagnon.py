@@ -2121,7 +2121,7 @@ RONDS_CATALOGUE = {
     "fichier": ("📥", "Fichier", "#4a8fe0", "Donne-moi un fichier ou une image (clique, ou glisse-le sur moi)"),
     "aujourdhui": ("☀️", "Aujourd'hui", "#f0a030", "Météo, rappels, ton PC, ta liste et l'actu d'un coup d'œil"),
     "notifs": ("🔔", "Notifications", "#ff375f", "Ce que Viki t'a dit : rien de raté"),
-    "forme": ("💪", "Forme", "#30b0c7", "Ma routine, pauses santé, ma semaine, muscu à la maison"),
+    "forme": ("💪", "Forme", "#30b0c7", "Ma routine, pauses santé, ma semaine, sport à la maison et à la salle"),
     "services": ("🍿", "Films et musique", "#e50914", "Netflix, Disney+, Prime Video, Crunchyroll, Spotify, Deezer…"),
     "disques": ("💽", "Disques", "#6b7a90", "Diagnostic des disques, en clair et en direct"),
     "tor": ("🧅", "Tor", "#7d4698", "Vie privée : Tor, son état en direct"),
@@ -2883,7 +2883,7 @@ class RondsBar(QWidget):
             m.addAction("🌅  Ma routine", lambda: c.open_routine())
             m.addAction("💧  Pauses santé (eau, yeux, étirements)", c.open_sante)
             m.addAction("🗓️  Ma semaine", c.open_planning)
-            m.addAction("💪  Muscu à la maison", c.open_muscu)
+            m.addAction("💪  Sport (maison et salle)", c.open_muscu)
         elif rid == "jouer":
             em = m.addMenu("😊  Émotes")
             em.setStyleSheet(m.styleSheet())
@@ -6232,7 +6232,13 @@ class Companion(QWidget):
         if t is not None:
             t.stop()
         fab = mods.type_personnage(self.char.get("type")) if mods else None
-        if fab is not None:                           # un genre de personnage ajouté par une extension
+        if fab is None and self.char.get("type") == "dessine_v":     # Viki manga, Brasier : dessinés par Viki
+            try:
+                import perso_dessine
+                fab = lambda dossier, fiche: perso_dessine.Rendu(self, dossier, fiche)
+            except Exception:
+                log_error("personnage dessiné")
+        if fab is not None:                           # un genre de personnage dessiné (Viki ou une extension)
             try:
                 rendu = fab(img_dir, self.char)
                 self.vanim = {"rendu": rendu, "fps": 12.0, "parle": [], "fps_parle": 12.0, "repos": []}
@@ -9185,14 +9191,19 @@ class Companion(QWidget):
         self._forme_win("planning_win", forme.PlanningWin)
 
     def open_muscu(self):
-        self._forme_win("muscu_win", forme.MuscuWin)
+        try:
+            import sport
+            self._forme_win("sport_win", sport.SportWin)
+        except Exception:
+            log_error("sport")
+            self._forme_win("muscu_win", forme.MuscuWin)
 
     def menu_forme(self):
         m = QMenu()
         m.addAction("🌅  Ma routine", lambda: self.open_routine())
         m.addAction("💧  Pauses santé (eau, yeux, étirements)", self.open_sante)
         m.addAction("🗓️  Ma semaine", self.open_planning)
-        m.addAction("💪  Muscu à la maison", self.open_muscu)
+        m.addAction("💪  Sport (maison et salle)", self.open_muscu)
         self._menu_forme_ref = m
         rb = self.__dict__.get("ronds_bar")
         if rb is not None and rb.isVisible() and "forme" in rb.ids():
