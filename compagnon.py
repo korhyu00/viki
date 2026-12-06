@@ -5852,6 +5852,12 @@ class Companion(QWidget):
             sport_calendrier.installer_rappels(self)
         except Exception:
             pass
+        if not GUEST:                                      # 🌙 le mode bonne nuit, à l'heure choisie
+            try:
+                import bonne_nuit
+                bonne_nuit.installer(self)
+            except Exception:
+                pass
         self.char_rects = []
         st = self.cfg.setdefault("stats", {})
         st.setdefault("premier_jour", datetime.date.today().isoformat())
@@ -17309,6 +17315,21 @@ class Companion(QWidget):
                      + f", à {autour.dist_txt(p0['dist'])}. Clique sur un lieu pour voir son site.")
         self._bg(work, done)
 
+    def open_sorties(self, ville=""):
+        """🎫 Concerts, spectacles, expos, marchés… près de chez toi (recherche web, seulement quand tu demandes)."""
+        pos = self.cfg.get("position") or {}
+        ville = ville or self.cfg.get("meteo_ville", "") or pos.get("ville", "") or pos.get("nom", "")
+        ville = re.sub(r"\s*\(.*\)$", "", str(ville)).split(",")[0].strip()
+        if not ville:
+            self.say("Dis-moi d'abord dans quelle ville tu es, et je te trouve les sorties !")
+            return self.ask_position(then=lambda: self.open_sorties())
+        try:
+            import sorties
+            sorties.ouvrir(self, ville)
+            self.say(f"Je regarde ce qui se passe à {ville} : concerts, spectacles, expos… 🎫")
+        except Exception as e:
+            log_error("sorties", e)
+
     def last_nearby_again(self):
         req = getattr(self, "_last_nearby", None) or {"kind": "restaurant", "cuisine": None, "near": ""}
         self.nearby(dict(req, near=""))
@@ -17329,6 +17350,13 @@ class Companion(QWidget):
                     w.open_site()
                     self.say(f"J'ouvre la page de {w.places[n - 1]['nom']} !")
                     return True
+        if re.search(r"\b(concerts?|spectacles?|expos?|expositions?|sorties?|[ée]v[èe]nements?|festivals?|"
+                     r"march[ée]s? de no[eë]l|que faire|quoi faire|activit[ée]s?)\b", t) and \
+                re.search(r"\b(pr[eè]s|autour|ce (?:week-?end|soir)|cette semaine|dans (?:ma|le) (?:ville|coin)|"
+                          r"en ce moment|[àa] (?!faire)\w{3,})\b", t):
+            m = re.search(r"\b[àa] ([A-ZÉÈ][\w\-éèêëîïôûüç]+(?:[ -][A-ZÉÈ][\w\-éèêëîïôûüç]+)*)", text)
+            self.open_sorties(m.group(1) if m else "")
+            return True
         if re.search(r"\b(change|changer|modifie|modifier) (?:ma |de )?position\b", t):
             self.ask_position()
             return True
@@ -18476,6 +18504,12 @@ class Companion(QWidget):
             j[today] = (j.get(today, "") + " " + txt).strip()[:2000]
             self._save_memory()
         self.say(txt)
+        if self.cfg.get("journal_carte", True) and not GUEST:   # 📅 la jolie carte de la semaine
+            try:
+                import journal_semaine
+                journal_semaine.ouvrir(self)
+            except Exception:
+                log_error("journal de la semaine")
         if auto:                                   # nouvelle semaine : on repart de zéro
             self.cfg["stats_bilan"] = {"semaine": datetime.date.today().isocalendar()[:2],
                                        "compteurs": dict(self.cfg.get("stats", {}))}
@@ -18766,6 +18800,17 @@ class Companion(QWidget):
         a.setChecked(bool(self.cfg.get("sons_jeux", True)))
         a.toggled.connect(lambda on: (self.cfg.__setitem__("sons_jeux", bool(on)), save_config(self.cfg),
                                       self.son("bon") if on else None))
+        a = m.addAction("🎵  " + tr_("Musique de détente"))         # jardin, feu de camp, pêche de nuit
+        a.setCheckable(True)
+        a.setChecked(bool(self.cfg.get("musique_detente", self.cfg.get("jardin_musique", True))))
+
+        def _mus(on):
+            self.cfg["musique_detente"] = bool(on)
+            save_config(self.cfg)
+            dw = self.__dict__.get("detente_win")
+            if dw is not None and hasattr(dw, "_basculer_musique"):
+                dw._basculer_musique(bool(on))
+        a.toggled.connect(_mus)
         a = m.addAction("✋  " + tr_("Main pour déplacer les pièces"))
         a.setCheckable(True)
         a.setChecked(bool(self.cfg.get("main_jeux", True)))
@@ -18838,6 +18883,14 @@ class Companion(QWidget):
         if not self.auto("mails"):
             return
         s = mails.load()
+        if self.cfg.get("mail_importants_seuls", True):    # 📣 les pubs ne font pas de bruit : seulement l'important
+            try:
+                import mail_fenetre
+                new = [m for m in new if mail_fenetre.etiquette(m)[0] != "pub"]
+            except Exception:
+                pass
+            if not new:
+                return
         quiet = self.fs_hidden or self.in_focus() or self.is_muted()
         for m in new[:3]:
             if s.get("notif", True):
@@ -25567,6 +25620,7 @@ class Companion(QWidget):
         moi.addAction("Ton anniversaire…", self.ask_birthday)
         moi.addAction("Nos statistiques…", self.show_stats)
         moi.addAction("📅 Notre semaine", self.week_digest)
+        moi.addAction("🌙 Mode bonne nuit…", lambda: QTimer.singleShot(0, lambda: __import__("bonne_nuit").dialogue(self)))
         if streamer:
             if getattr(self, "stream", None):
                 moi.addAction(f"📺 Arrêter le mode streamer ({self.cfg.get('stream_chaine', '')})", self.stop_streamer)

@@ -43,10 +43,12 @@ VALEUR = {1: 2, 2: 6, 3: 20}
 
 # ------------------------------------------------------------------ le personnage sans arme, en pose (pêche, feu de camp)
 class MusiqueJardin:
-    """🎵 La petite musique lo-fi du jardin (jardin_musique.py), en boucle, tout doucement."""
+    """🎵 Les petites musiques de la détente (jardin_musique.py), en boucle, tout doucement :
+    « jardin » (lo-fi), « feu » (piano au coin du feu), « nuit » (nappes rêveuses de la pêche de nuit)."""
 
-    def __init__(self, comp):
+    def __init__(self, comp, style="jardin"):
         self.comp = comp
+        self.style = style
         self.proc = None
         self.tm = QTimer()
         self.tm.timeout.connect(self._rejouer)
@@ -54,10 +56,14 @@ class MusiqueJardin:
 
     def actif(self):
         cfg = getattr(self.comp, "cfg", {}) or {}
-        return (cfg.get("sons_jeux", True) and cfg.get("peche_son", True) and cfg.get("jardin_musique", True)
+        return (cfg.get("sons_jeux", True) and cfg.get("peche_son", True)
+                and cfg.get("musique_detente", cfg.get("jardin_musique", True))
                 and not (hasattr(self.comp, "is_muted") and self.comp.is_muted()))
 
-    def jouer(self):
+    def jouer(self, style=None):
+        if style and style != self.style:
+            self.arreter()
+            self.style, self._prete = style, False
         if self.proc is not None and self.proc.poll() is None:
             return
         import threading
@@ -65,7 +71,7 @@ class MusiqueJardin:
         def fabriquer():                                  # la 1re fois, le morceau est composé (quelques secondes)
             try:
                 import jardin_musique as JM
-                JM.chemin()
+                JM.chemin(self.style)
                 self._prete = True
             except Exception:
                 pass
@@ -88,7 +94,7 @@ class MusiqueJardin:
             if not self.actif() or not self._prete:
                 return
             import jardin_musique as JM
-            cmd = self.comp._play_cmd(JM.chemin()) if getattr(self.comp, "player_cmd", None) else None
+            cmd = self.comp._play_cmd(JM.chemin(self.style)) if getattr(self.comp, "player_cmd", None) else None
             if not cmd:
                 return
             v = max(0.03, min(1.0, float(self.comp.cfg.get("volume", 0.35)) * 0.45))
@@ -98,7 +104,7 @@ class MusiqueJardin:
                 cmd[1] = f"--volume={int(v * 65536)}"
             self._tuer()
             self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            self.tm.start(int(JM.duree() * 1000))
+            self.tm.start(int(JM.duree(self.style) * 1000))
         except Exception:
             pass
 
@@ -314,7 +320,16 @@ MESSAGES = ["Tu fais de ton mieux, et c'est déjà beaucoup.", "Aujourd'hui, pre
 # (clé, nom, émoji mûr, minutes pour pousser, prix de la graine, gain à la récolte)
 GRAINES = [("salade", "Salade", "🥬", 60, 2, 6), ("carotte", "Carotte", "🥕", 120, 3, 9),
            ("fraise", "Fraise", "🍓", 180, 4, 13), ("tomate", "Tomate", "🍅", 240, 5, 17),
-           ("tournesol", "Tournesol", "🌻", 360, 6, 24), ("citrouille", "Citrouille", "🎃", 720, 8, 40)]
+           ("tournesol", "Tournesol", "🌻", 360, 6, 24), ("citrouille", "Citrouille", "🎃", 720, 8, 40),
+           ("muguet", "Muguet", "🌼", 200, 4, 15), ("pasteque", "Pastèque", "🍉", 600, 7, 34),
+           ("sapin", "Petit sapin", "🎄", 480, 7, 32)]
+# 🍂 les graines de saison : on ne les trouve qu'à leur saison (celles déjà achetées restent)
+GRAINE_SAISON = {"muguet": "printemps", "pasteque": "ete", "citrouille": "automne", "sapin": "hiver"}
+
+
+def saison(jour=None):
+    m = (jour or datetime.date.today()).month
+    return "hiver" if m in (12, 1, 2) else "printemps" if m in (3, 4, 5) else "ete" if m in (6, 7, 8) else "automne"
 PARCELLES = 6
 THEMES = ["un chat qui dort", "ta boisson préférée", "un monstre gentil", "la vue de ta fenêtre", "un robot amoureux",
           "ton plat préféré", "une maison dans un arbre", "un animal avec un chapeau", "la mer", "un dragon minuscule",
@@ -1580,6 +1595,60 @@ def dessiner_plante(p, cle, f, x, base, ech, t, k):
             p.drawEllipse(QPointF(x, base - ry * 0.4), rx * 0.55, ry)
             p.setBrush(QColor("#6b4423"))
             p.drawRect(QRectF(x - 1.5, base - ry * 1.4 - 4, 3, 5))
+    elif cle == "muguet":                                  # 🌼 deux grandes feuilles et des clochettes blanches
+        hh = ech * (0.15 + 0.4 * s)
+        feuille(x - 4, base - hh * 0.45, hh * 0.18, hh * 0.5, -12, vert)
+        feuille(x + 5, base - hh * 0.4, hh * 0.16, hh * 0.45, 14, QColor("#5cb866"))
+        p.setPen(QPen(vert2, 1.6))
+        tige = QPainterPath(QPointF(x, base))
+        tige.quadTo(QPointF(x + 2 + bal, base - hh * 0.8), QPointF(x + 10 + bal, base - hh * 0.95))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(tige)
+        p.setPen(Qt.PenStyle.NoPen)
+        if f >= 0.5:
+            for n in range(int(2 + 4 * min(1, (f - 0.5) * 2))):
+                u = 0.45 + n * 0.11
+                cx, cy = x + 2 + bal + n * 1.8, base - hh * (0.5 + n * 0.08) + 3
+                p.setBrush(QColor("#ffffff"))
+                p.drawEllipse(QPointF(cx + 3, cy + 3), 2.6 + u, 2.8 + u)
+    elif cle == "pasteque":                                # 🍉 des tiges rampantes, puis une grosse pastèque rayée
+        r = ech * (0.06 + 0.12 * s)
+        p.setPen(QPen(vert2, 1.6))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for d in (-1, 1):
+            tg = QPainterPath(QPointF(x, base))
+            tg.quadTo(QPointF(x + d * r, base - r * 0.8 + bal), QPointF(x + d * r * 2, base - 2))
+            p.drawPath(tg)
+        p.setPen(Qt.PenStyle.NoPen)
+        for d in (-1.6, -0.7, 0.7, 1.6):
+            feuille(x + d * r, base - r * 0.5, r * 0.4, r * 0.3, d * 20, vert)
+        if f >= 0.45:
+            g = max(0.3, min(1.0, (f - 0.45) / 0.55))
+            rx, ry = 15 * g, 10 * g
+            p.setBrush(QColor("#2f7a3a"))
+            p.drawEllipse(QPointF(x, base - ry * 0.5), rx, ry)
+            p.setPen(QPen(QColor("#9bd36a"), 1.6))
+            for k2 in (-0.5, 0, 0.5):
+                p.drawArc(QRectF(x - rx * (1 - abs(k2)), base - ry * 1.5, 2 * rx * (1 - abs(k2)), 2 * ry), 0, 180 * 16)
+            p.setPen(Qt.PenStyle.NoPen)
+    elif cle == "sapin":                                   # 🎄 un petit sapin, et ses boules quand il est prêt
+        hh = ech * (0.18 + 0.5 * s)
+        p.setBrush(QColor("#6b4423"))
+        p.drawRect(QRectF(x - 2.5, base - 6, 5, 7))
+        for n, (lg, y0) in enumerate(((0.5, 0.0), (0.4, 0.3), (0.28, 0.58))):
+            tri = QPainterPath(QPointF(x - hh * lg + bal * n * 0.3, base - 4 - hh * y0))
+            tri.lineTo(QPointF(x + hh * lg + bal * n * 0.3, base - 4 - hh * y0))
+            tri.lineTo(QPointF(x + bal * (n + 1) * 0.3, base - 4 - hh * (y0 + 0.45)))
+            tri.closeSubpath()
+            p.setBrush(QColor("#2e7d4f") if n % 2 == 0 else QColor("#3d9a5f"))
+            p.drawPath(tri)
+        if f >= 1:
+            for k2, (dx, dy, c) in enumerate(((-0.25, 0.15, "#e0293c"), (0.2, 0.25, "#ffd166"),
+                                             (-0.1, 0.45, "#4aa3ff"), (0.15, 0.6, "#e0293c"))):
+                p.setBrush(QColor(c))
+                p.drawEllipse(QPointF(x + dx * hh, base - 4 - hh * dy), 2.6, 2.6)
+            p.setBrush(QColor("#ffd166"))
+            p.drawEllipse(QPointF(x + bal * 0.9, base - 4 - hh * 1.03), 3.5, 3.5)
 
 
 class JardinScene(QWidget):
@@ -1786,6 +1855,11 @@ class JardinScene(QWidget):
         g.setColorAt(1, QColor(pal["berge"]).darker(110))
         p.setPen(Qt.PenStyle.NoPen)
         p.fillRect(QRectF(0, horizon, w, h - horizon), g)
+        sa = saison()
+        if sa == "hiver":                                 # ❄️ un voile de neige sur l'herbe
+            p.fillRect(QRectF(0, horizon, w, h - horizon), QColor(255, 255, 255, 70 if not nuit else 40))
+        elif sa == "automne":
+            p.fillRect(QRectF(0, horizon, w, h - horizon), QColor(200, 120, 40, 28))
         # la cabane à outils, et un arbre
         cab = QRectF(w * 0.015, horizon - h * 0.02, w * 0.11, h * 0.13)
         p.setBrush(QColor("#c98a5a" if not nuit else "#6a4a32"))
@@ -2092,6 +2166,30 @@ class JardinScene(QWidget):
                     for k in range(5):
                         dy = ((t * 120 + k * 14) % 50)
                         p.drawEllipse(QPointF(ox + 20 + k * 3, oy + 10 + dy), 2.2, 3.2)
+        # 🍂 la saison : neige, feuilles mortes, pétales… ou des lucioles les nuits d'été
+        sa = saison()
+        p.setPen(Qt.PenStyle.NoPen)
+        for k in range(28 if sa != "ete" else (14 if nuit else 0)):
+            u = (t * (0.05 + (k % 5) * 0.012) + k * 0.137) % 1.0
+            x = (k * 83.7 + math.sin(t * 0.8 + k) * 30) % w
+            y = u * h
+            if sa == "hiver":
+                p.setBrush(QColor(255, 255, 255, 220))
+                p.drawEllipse(QPointF(x, y), 2.2 + (k % 3), 2.2 + (k % 3))
+            elif sa == "automne":
+                p.save()
+                p.translate(x, y)
+                p.rotate((t * 90 + k * 40) % 360)
+                p.setBrush(QColor(("#e07a2a", "#c9412a", "#e8b23a")[k % 3]))
+                p.drawEllipse(QPointF(0, 0), 5, 2.6)
+                p.restore()
+            elif sa == "printemps":
+                p.setBrush(QColor(255, 190, 215, 200))
+                p.drawEllipse(QPointF(x, y), 3.2, 2.0)
+            else:                                         # lucioles
+                a = int(140 + 110 * math.sin(t * 3 + k))
+                p.setBrush(QColor(255, 240, 120, max(0, a)))
+                p.drawEllipse(QPointF(x, horizon + (k * 37.1 % (h - horizon)) + math.sin(t + k) * 8), 2.4, 2.4)
         # la bulle : ce que fera ton clic
         if 0 <= self.survol < len(rects):
             txt = self._action(self.survol)
@@ -2282,6 +2380,12 @@ class Detente(QWidget):
             self._texte_son()
             self.b_amb.clicked.connect(self._basculer_ambiance)
             ligne.addWidget(self.b_amb)
+            self.b_mus2 = QPushButton()                   # 🎵 musique au coin du feu et la nuit
+            self.b_mus2.setCheckable(True)
+            self.b_mus2.setChecked(bool(self.comp.cfg.get("musique_detente", self.comp.cfg.get("jardin_musique", True))))
+            self.b_mus2.setToolTip(tr("Une musique douce au coin du feu et pour la pêche de nuit"))
+            self.b_mus2.toggled.connect(self._basculer_musique)
+            ligne.addWidget(self.b_mus2)
             v.addLayout(ligne)
             self.ambiance = PP.Ambiance(self.comp)
         self.musique_jardin = MusiqueJardin(self.comp)
@@ -2342,16 +2446,26 @@ class Detente(QWidget):
         mj = getattr(self, "musique_jardin", None)
         if mj is None:
             return
-        if self.isVisible() and self.tabs.currentIndex() == 1 and mj.actif():
-            mj.jouer()
+        coin = getattr(getattr(self, "lac", None), "coin", "")
+        if self.isVisible() and mj.actif() and self.tabs.currentIndex() == 1:
+            mj.jouer("jardin")
+        elif self.isVisible() and mj.actif() and self.tabs.currentIndex() == 0 and coin in ("feu", "nuit"):
+            mj.jouer(coin)                                # 🔥 piano au coin du feu, 🌙 nappes de nuit
         else:
             mj.arreter()
 
     def _texte_musique(self):
-        self.b_mus.setText("🎵 " + tr("Musique") if self.b_mus.isChecked() else "🔇 " + tr("Sans musique"))
+        for b in (getattr(self, "b_mus", None), getattr(self, "b_mus2", None)):
+            if b is not None:
+                b.setText("🎵 " + tr("Musique") if b.isChecked() else "🔇 " + tr("Sans musique"))
 
     def _basculer_musique(self, on):
-        self.comp.cfg["jardin_musique"] = bool(on)
+        self.comp.cfg["musique_detente"] = bool(on)
+        for b in (getattr(self, "b_mus", None), getattr(self, "b_mus2", None)):
+            if b is not None and b.isChecked() != bool(on):
+                b.blockSignals(True)
+                b.setChecked(bool(on))
+                b.blockSignals(False)
         self._texte_musique()
         self._save()
         self._musique()
@@ -2602,8 +2716,8 @@ class Detente(QWidget):
         rang.addWidget(b)
         self.b_mus = QPushButton()
         self.b_mus.setCheckable(True)
-        self.b_mus.setChecked(bool(self.comp.cfg.get("jardin_musique", True)))
-        self.b_mus.setToolTip(tr("La petite musique chill du jardin"))
+        self.b_mus.setChecked(bool(self.comp.cfg.get("musique_detente", self.comp.cfg.get("jardin_musique", True))))
+        self.b_mus.setToolTip(tr("Les petites musiques de la détente (jardin, feu de camp, pêche de nuit)"))
         self.b_mus.toggled.connect(self._basculer_musique)
         self._texte_musique()
         rang.addWidget(self.b_mus)
@@ -2615,9 +2729,12 @@ class Detente(QWidget):
         v.addWidget(QLabel(tr("Mes graines (clique pour en acheter) :")))
         self.g_graines = QGridLayout()
         self.b_graines = {}
-        for i, (cle, nom, emoji, mins, prix, _gain) in enumerate(GRAINES):
+        sa = saison()
+        dispo = [g for g in GRAINES if GRAINE_SAISON.get(g[0], sa) == sa or int(self.d["graines"].get(g[0], 0)) > 0]
+        for i, (cle, nom, emoji, mins, prix, _gain) in enumerate(dispo):
             b = QPushButton()
-            b.setToolTip(tr(nom) + f" · {mins // 60} h · " + tr("prix") + f" {prix} 🐚")
+            b.setToolTip(tr(nom) + f" · {mins // 60} h · " + tr("prix") + f" {prix} 🐚"
+                         + (" · " + tr("graine de saison") if cle in GRAINE_SAISON else ""))
             b.clicked.connect(lambda _=False, k=cle: self._acheter(k))
             self.g_graines.addWidget(b, i // 3, i % 3)
             self.b_graines[cle] = b
@@ -2651,7 +2768,9 @@ class Detente(QWidget):
                 tr("Pas encore de récolte : plante une graine !"))
         for cle, nom, emoji, _m, prix, _g in GRAINES:
             n = int(self.d["graines"].get(cle, 0))
-            b = self.b_graines[cle]
+            b = self.b_graines.get(cle)
+            if b is None:                                 # graine hors saison : pas dans la boutique
+                continue
             b.setText(f"{emoji} {tr(nom)} ×{n}   (+1 : {prix} 🐚)")
             b.setStyleSheet("font-weight:700; border:2px solid #6aa87a;" if cle == self.graine_choisie else "")
 
@@ -2805,6 +2924,12 @@ class Detente(QWidget):
         self.d["jour"]["dessin"] = True
         if premiere:
             self._gagner(10)
+            f = getattr(self.comp, "souvenir", None)          # 🎨 le dessin du jour va dans notre album
+            if f:
+                try:
+                    f(tr("Dessin du jour") + f" : {tr(theme_du_jour())}", QPixmap(str(chemin)), "🎨")
+                except Exception:
+                    pass
         self._save()
         self._maj_galerie()
         self.dire(random.choice(["Oh, il est trop bien ! Je le range dans ta galerie. 💜",

@@ -537,6 +537,27 @@ class Aujourdhui(Deplacable, QWidget):
             if w:
                 w.deleteLater()
 
+    def _tuile_sortir(self, c):
+        """🌤️ Une idée de sortie selon le temps et l'heure : un clic montre les lieux autour de toi ;
+        le bouton cherche les concerts et activités du moment (sur le web, seulement quand tu cliques)."""
+        w = (getattr(c, "weather", "") or "").lower()
+        t = getattr(c, "temperature", None)
+        h = datetime.datetime.now().hour
+        if h >= 19 or h < 5:
+            ico, txt, kind = "🌙", tr("Un resto ou un verre ce soir ?"), "restaurant"
+        elif w in ("pluie", "orage", "neige") or (isinstance(t, (int, float)) and t < 8):
+            ico, txt, kind = "☔", tr("Il fait gris : un ciné ou un café au chaud ?"), "cinema"
+        elif w == "soleil" and isinstance(t, (int, float)) and t >= 14:
+            ico, txt, kind = "🌳", tr("Il fait beau : une balade au parc ?"), "parc"
+        else:
+            ico, txt, kind = "☕", tr("Un petit café près de chez toi ?"), "cafe"
+        bouton = None
+        if hasattr(c, "open_sorties"):
+            bouton = ("🎫 " + tr("Concerts et sorties"), lambda: (self.hide(), c.open_sorties()))
+        return Tuile(ico + " " + tr("Envie de sortir ?"), texte=txt, petit=tr("Clique : les lieux autour de toi"),
+                     action=lambda: (self.hide(), c.nearby({"kind": kind, "cuisine": None, "near": ""}))
+                     if hasattr(c, "nearby") else None, large=True, bouton=bouton)
+
     def _tuile_mails(self, c):
         """📧 Les mails non lus, toutes adresses confondues : un clic ouvre la boîte."""
         try:
@@ -567,7 +588,7 @@ class Aujourdhui(Deplacable, QWidget):
                      action=lambda: (self.hide(), c.ouvrir_mails()))
 
     def remplir(self):
-        c, C = self.comp, self.C
+        c = self.comp
         self._vider()
         jours = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
         mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
@@ -666,6 +687,7 @@ class Aujourdhui(Deplacable, QWidget):
                                        if evs else tr("Rien de prévu. Dis « ajoute sport jeudi »…")),
                                 petit=tr("Clique : ma semaine"), action=lambda: (self.hide(), c.open_planning()),
                                 large=True))
+        tuiles.append(self._tuile_sortir(c))               # 🌤️ envie de sortir ?
         tuiles.append(Tuile("📰 " + tr("L'actu"), texte=tr("Les gros titres du jour, en images."),
                             petit=tr("Clique : je te les lis"), action=lambda: (self.hide(), c.tell_news("")),
                             large=True))

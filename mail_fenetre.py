@@ -495,6 +495,12 @@ class MailWindow(QWidget):
         self.compte_box.setMinimumContentsLength(24)
         self.compte_box.currentIndexChanged.connect(self._filtrer)
         haut.addWidget(self.compte_box)
+        self.b_pubs = QPushButton()
+        self.b_pubs.setCheckable(True)
+        self.b_pubs.setChecked(not comp.cfg.get("mail_masquer_pubs", True))
+        self.b_pubs.setToolTip(tr("Afficher ou replier les mails de pub (promos, newsletters…)"))
+        self.b_pubs.toggled.connect(self._basculer_pubs)
+        haut.addWidget(self.b_pubs)
         b_adr = QPushButton("➕ " + tr("Adresse"))
         b_adr.setToolTip(tr("Ajouter ou retirer une adresse mail"))
         b_adr.clicked.connect(lambda: self._menu_comptes(b_adr))
@@ -601,9 +607,25 @@ class MailWindow(QWidget):
     def _appliquer_filtre(self):
         a = self.compte_box.currentData() or ""
         self.items = [m for m in self.tous if not a or m.get("compte") == a]
+        pubs = [m for m in self.items if etiquette(m)[0] == "pub"]
+        if hasattr(self, "b_pubs"):                   # 📣 les pubs repliées dans leur coin
+            self.b_pubs.setText(f"📣 {tr('Pubs')} ({len(pubs)})")
+            self.b_pubs.setVisible(bool(pubs))
+            if not self.b_pubs.isChecked():
+                self.items = [m for m in self.items if etiquette(m)[0] != "pub"]
 
     def _filtrer(self):
         self.comp.cfg["mail_compte_vu"] = self.compte_box.currentData() or ""
+        self._appliquer_filtre()
+        self.cur_i = -1
+        self.fill()
+
+    def _basculer_pubs(self, on):
+        self.comp.cfg["mail_masquer_pubs"] = not on
+        try:
+            self.comp.save_cfg()
+        except Exception:
+            pass
         self._appliquer_filtre()
         self.cur_i = -1
         self.fill()

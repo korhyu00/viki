@@ -401,8 +401,15 @@ def game_lines(ev, prenom=""):
                                   f"Première partie de {game} ? Bonne découverte !"])
         if since > 14 * 86400:
             return f"Tiens, ça faisait longtemps que tu n'avais pas joué à {game} !"
-        return random.choice([f"Bonne partie de {game}{p} !", f"C'est parti pour {game} ! Je reste discrète.",
-                              f"{game} ? Bon jeu, je te laisse te concentrer."])
+        choix = [f"Bonne partie de {game}{p} !", f"C'est parti pour {game} ! Je reste discrète.",
+                 f"{game} ? Bon jeu, je te laisse te concentrer."]
+        if total >= 10 * 3600:                            # 🎮 elle connaît ton historique sur ce jeu
+            choix += [f"Encore {game} ? Tu en es déjà à {fmt_h(total)} dessus ! 🎮",
+                      f"{game}, ton jeu fétiche : {fmt_h(total)} au compteur. Bonne partie{p} !"]
+        h = time.localtime().tm_hour
+        if 0 <= h < 5:
+            return f"{game} à cette heure-ci ? D'accord, mais pas trop tard{p}, hein… 🌙"
+        return random.choice(choix)
     if k == "longue":
         return random.choice([f"Ça fait déjà {fmt_h(ev[2])} que tu joues à {ev[1]}. Petite pause, un verre d'eau ?",
                               f"{fmt_h(ev[2])} de {ev[1]} ! Pense à t'étirer un peu."])
@@ -413,6 +420,8 @@ def game_lines(ev, prenom=""):
             return random.choice([f"Bravo{p} ! Tu as passé le cap des {m} heure{'s' if m > 1 else ''} sur {game} ! 🎉",
                                   f"{m} heure{'s' if m > 1 else ''} de {game} au total, quel parcours !"])
         if sess > 3600:
+            if 0 <= time.localtime().tm_hour < 5:
+                return f"Fini {game} ? {fmt_h(sess)} de jeu… Il est tard, file dormir{p} ! 🌙"
             return random.choice([f"Belle session de {fmt_h(sess)} sur {game} ! Alors, ça s'est bien passé ?",
                                   f"Fini {game} ? {fmt_h(sess)} de jeu, tu as gagné ?"])
         return ""

@@ -369,6 +369,29 @@ def ajouter(comp, titre, image=None, emo="📸"):
     return lst[-1]
 
 
+# 📂 les catégories de l'album (devinées d'après l'icône du souvenir)
+CATS = [("tout", "✨ Tout"), ("peche", "🎣 Pêche"), ("jardin", "🌱 Jardin"), ("dessin", "🎨 Dessins"),
+        ("jeux", "🎮 Jeux"), ("semaine", "📅 Semaines"), ("autres", "💜 Autres")]
+_POISSONS = set("🐟🐠🐡🦈🐙🦀🐢🐋🐬🦑🦐🥾💌🍾🐚🪼🐉")
+_JARDIN = set("🥬🥕🍓🍅🌻🎃🌼🍉🎄🌱🧺")
+
+
+def categorie(x):
+    e = x.get("emo", "") or ""
+    t = (x.get("titre", "") or "").lower()
+    if e in _POISSONS or "pêche" in t:
+        return "peche"
+    if e in _JARDIN or "récolte" in t or "jardin" in t:
+        return "jardin"
+    if e == "🎨" or "dessin" in t:
+        return "dessin"
+    if e == "📅" or "semaine" in t:
+        return "semaine"
+    if e in ("🏆", "🎮", "🎲", "♟️") or "victoire" in t or "partie" in t or "gagné" in t:
+        return "jeux"
+    return "autres"
+
+
 class AlbumFenetre(QWidget):
     def __init__(self, comp):
         super().__init__(None, Qt.WindowType.Window)
@@ -380,6 +403,18 @@ class AlbumFenetre(QWidget):
         v = QVBoxLayout(self)
         self.titre = QLabel()
         v.addWidget(self.titre)
+        self.cat = "tout"
+        rang = QHBoxLayout()
+        self.b_cats = {}
+        for k, lab in CATS:
+            b = QPushButton(tr(lab))
+            b.setCheckable(True)
+            b.setChecked(k == "tout")
+            b.clicked.connect(lambda _=False, kk=k: self._choisir_cat(kk))
+            rang.addWidget(b)
+            self.b_cats[k] = b
+        rang.addStretch(1)
+        v.addLayout(rang)
         self.zone = QScrollArea()
         self.zone.setWidgetResizable(True)
         v.addWidget(self.zone, 1)
@@ -399,9 +434,20 @@ class AlbumFenetre(QWidget):
         from PyQt6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(dossier_album(self.comp))))
 
+    def _choisir_cat(self, k):
+        self.cat = k
+        for kk, b in self.b_cats.items():
+            b.setChecked(kk == k)
+        self.remplir()
+
     def remplir(self):
         d = dossier_album(self.comp)
-        lst = list(reversed(_index(d)))
+        tout = list(reversed(_index(d)))
+        for k, b in getattr(self, "b_cats", {}).items():      # combien dans chaque catégorie
+            n = len(tout) if k == "tout" else sum(1 for x in tout if categorie(x) == k)
+            b.setText(tr(dict(CATS)[k]) + (f" ({n})" if n else ""))
+            b.setVisible(k == "tout" or n > 0)
+        lst = tout if getattr(self, "cat", "tout") == "tout" else [x for x in tout if categorie(x) == self.cat]
         self.titre.setText("<b>" + tr("Nos moments") + f"</b> · {len(lst)}" if lst else
                            tr("L'album est encore vide : gagne une partie, pêche un beau poisson ou récolte ton jardin, "
                               "et je garde le souvenir !"))
