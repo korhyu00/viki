@@ -2101,7 +2101,7 @@ RONDS_CATALOGUE = {
     # id : (icône, nom, couleur, explication)
     "ecrire": ("✏️", "Écrire", "#e0607e", "Lui écrire (avec 📎 fichier et 🎤 micro)"),
     "texte": ("🌐", "Texte", "#4a8fe0", "Traduire, corriger, mail, expliquer, résumer, mode lecture…"),
-    "pratique": ("📍", "Pratique", "#3fae6a", "Autour de moi, rappel, regarde mon écran"),
+    "pratique": ("📍", "Pratique", "#3fae6a", "Activités et lieux autour de moi, rappel, regarde mon écran"),
     "jouer": ("🎮", "Jouer", "#f08a3c", "Jouer avec elle : jeux, pêche, jardin, émotes"),
     "reglages": ("⚙️", "Réglages", "#9a6ad0", "Ouvrir les réglages"),
     "ressources": ("📊", "Ressources", "#6b7a90", "Processeur, mémoire, carte graphique en direct"),
@@ -2519,7 +2519,15 @@ class RondsBar(QWidget):
             try:
                 if getattr(self, "_bords_de", None) is not rects:          # calculé une fois par image
                     self._bords_de = rects
-                    self._bords = (min(x for x, _y, _w, _h in rects), max(x + w for x, _y, w, _h in rects))
+                    b0, b1 = min(x for x, _y, _w, _h in rects), max(x + w for x, _y, w, _h in rects)
+                    # 🧷 ses bras bougent (respiration, gestes) : le bord s'élargit tout de suite, mais ne se resserre
+                    # qu'après un moment, sinon la colonne de ronds glissait sans arrêt et on ratait les clics
+                    old = self.__dict__.get("_bords")
+                    mono = time.monotonic()
+                    if old is None or mono - self.__dict__.get("_bords_t", 0) > 4:
+                        self._bords, self._bords_t = (b0, b1), mono
+                    else:
+                        self._bords = (min(b0, old[0]), max(b1, old[1]))
                 bord_g, bord_d = g.left() + self._bords[0], g.left() + self._bords[1]
                 gap = max(10, gap - 14)
             except Exception:
@@ -2537,7 +2545,11 @@ class RondsBar(QWidget):
         y = g.top() + BUBBLE_AREA + int(c.ch * 0.04)
         x = min(max(scr.left(), x), scr.right() - self.width())
         y = min(max(scr.top(), y), scr.bottom() - self.height())
-        if abs(x - self.x()) > 1 or abs(y - self.y()) > 1:
+        m_ = self.__dict__.get("_menu")
+        fige = self.isVisible() and (self.underMouse() or (m_ is not None and _menu_visible(m_)))
+        # 🎯 souris dessus ou menu ouvert : la colonne ne bouge pas d'un pixel (sinon le clic tombe à côté)
+        if not fige and (abs(x - self.x()) > (6 if self.isVisible() else 1) or abs(y - self.y()) > 1
+                         or not self.isVisible()):
             self.move(x, y)
         if not self.isVisible():
             self.show()
@@ -2671,7 +2683,7 @@ class RondsBar(QWidget):
     # ------------------------------------------------ souris
     def _index_at(self, pos):
         for i, ctr in enumerate(self._centers):                 # toute la case : pas besoin de viser pile le rond
-            if abs(pos.y() - ctr.y()) <= self.STEP / 2 and abs(pos.x() - ctr.x()) <= self._colw() / 2 + 2:
+            if abs(pos.y() - ctr.y()) <= self.STEP / 2 and abs(pos.x() - ctr.x()) <= self._colw() / 2 + 8:
                 return i
         return -1
 
@@ -2874,6 +2886,8 @@ class RondsBar(QWidget):
                 except Exception:
                     pass
         elif rid == "pratique":
+            if hasattr(c, "open_sorties"):                 # 🎫 concerts, spectacles, expos… près de chez toi
+                m.addAction("🎫  Activités autour de moi", lambda: c.open_sorties())
             if autour and hasattr(c, "nearby"):
                 nm = m.addMenu("📍  Autour de moi")
                 nm.setStyleSheet(m.styleSheet())
@@ -24805,7 +24819,11 @@ class Companion(QWidget):
             return
         if kind is None:
             self.hop_start = now
-            QTimer.singleShot(250, lambda: self.say_from("clic"))
+            # 💬 elle ne parle pas à chaque clic (souvent, le clic sert juste à ouvrir les raccourcis)
+            p = 0.15 if self.cfg.get("ronds_affichage", "clic") == "clic" else 0.4
+            if now - self.__dict__.get("_clic_dit", -1e9) > 90 and random.random() < p:
+                self._clic_dit = now
+                QTimer.singleShot(250, lambda: self.say_from("clic"))
             return
         self.react = (kind, now)
         if kind == "tete":

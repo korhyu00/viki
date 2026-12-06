@@ -2433,9 +2433,14 @@ class Detente(QWidget):
         amb = getattr(self, "ambiance", None)
         if amb is None:
             return
+        aqua = getattr(self, "aquarium", None)
+        sur_aqua = aqua is not None and self.tabs.currentWidget() is aqua
         if self.isVisible() and self.tabs.currentIndex() == 0 and self.comp.cfg.get("peche_son", True):
             if amb.coin != self.lac.coin or amb.proc is None:
                 amb.jouer(self.lac.coin)
+        elif self.isVisible() and sur_aqua and self.comp.cfg.get("peche_son", True):   # 🐠 bulles et filtre
+            if amb.coin != "aquarium" or amb.proc is None:
+                amb.jouer("aquarium")
         else:
             amb.arreter()
             amb.coin = None

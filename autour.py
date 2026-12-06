@@ -650,7 +650,7 @@ def make_window(comp):
             self.title = QLabel("📍 Autour de moi")
             self.title.setStyleSheet("font-size: 13pt; font-weight: bold;")
             top.addWidget(self.title, 1)
-            b_ev = QPushButton("🎫 Concerts et sorties")
+            b_ev = QPushButton("🎫 Activités autour de moi")
             b_ev.setToolTip("Ce qui se passe près de toi : concerts, spectacles, expos, marchés… (recherche sur le web)")
             b_ev.clicked.connect(lambda: self.c.open_sorties() if hasattr(self.c, "open_sorties") else None)
             top.addWidget(b_ev)

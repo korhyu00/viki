@@ -286,6 +286,19 @@ def _ambiance(coin, duree=24.0):
         env = 0.5 + 0.5 * np.sin(2 * np.pi * t * 2 / duree + 1) * np.sin(2 * np.pi * t * 5 / duree)
         out += passe_bas(bruit, 500) * (0.6 + 0.4 * env) * 1.4
         out += passe_bas(bruit, 1800) * (0.5 + 0.5 * env) ** 4 * 0.25
+    elif coin == "aquarium":                                     # 🐠 le filtre qui ronronne et les bulles
+        out += passe_bas(bruit, 420) * 0.55                      # l'eau qui circule dans le filtre
+        out += np.sin(2 * np.pi * 100 * t) * 0.012 * (1 + 0.3 * np.sin(2 * np.pi * 0.2 * t))   # le petit moteur
+        for _ in range(int(duree * 7)):                          # les bulles qui montent et éclatent
+            d = rng.uniform(0, duree - 0.2)
+            m = int(rng.uniform(0.03, 0.09) * SR)
+            tt = np.arange(m) / SR
+            f0 = rng.uniform(500, 1300)
+            bulle = np.sin(2 * np.pi * (f0 + f0 * 2.5 * tt / tt[-1]) * tt) * np.exp(-tt * 45) * rng.uniform(0.12, 0.35)
+            i = int(d * SR)
+            out[i:i + m] += bulle[: n - i]
+        filet = passe_bas(bruit, 2600) - passe_bas(bruit, 900)  # un filet d'eau qui retombe
+        out += filet * 0.25 * (0.7 + 0.3 * np.sin(2 * np.pi * 0.13 * t))
     elif coin == "feu":                                          # le feu qui crépite, doucement
         out += passe_bas(bruit, 260) * 0.9                       # le ronron des flammes
         nb = int(duree * 9)

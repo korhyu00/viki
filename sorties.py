@@ -58,28 +58,86 @@ def date_trouvee(texte):
     return m.group(0) if m else ""
 
 
-def chercher(ville, recherche):
-    """-> {clé: [(titre, url, extrait, date)]} (fait dans un fil, quelques secondes)."""
-    out = {}
-    lock = threading.Lock()
+UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
-    def une(cle, q):
-        try:
-            res = recherche(q, 8)
-        except Exception:
-            res = []
+
+def _page(url):
+    import urllib.request
+    rq = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "fr-FR,fr;q=0.9"})
+    with urllib.request.urlopen(rq, timeout=12) as r:
+        return r.read().decode("utf-8", errors="ignore")
+
+
+def _propre(t):
+    return html.unescape(re.sub(r"<[^>]+>", "", t or "")).strip()
+
+
+def parse_bing(page, n=8):
+    out = []
+    for b in re.split(r'<li class="b_algo"', page)[1:]:
+        a = re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', b, re.S)
+        if not a:
+            continue
+        url = html.unescape(a.group(1))
+        if not url.startswith("http") or "bing.com" in url:
+            continue
+        sn = re.search(r'<p[^>]*>(.*?)</p>', b, re.S)
+        out.append((_propre(a.group(2)), url, _propre(sn.group(1)) if sn else ""))
+        if len(out) >= n:
+            break
+    return out
+
+
+def parse_mojeek(page, n=8):
+    out = []
+    for b in re.split(r'<li class="r', page)[1:]:
+        a = re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', b, re.S) or \
+            re.search(r'<a[^>]+class="ob"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', b, re.S)
+        if not a or not a.group(1).startswith("http"):
+            continue
+        sn = re.search(r'<p class="s"[^>]*>(.*?)</p>', b, re.S)
+        out.append((_propre(a.group(2)), html.unescape(a.group(1)), _propre(sn.group(1)) if sn else ""))
+        if len(out) >= n:
+            break
+    return out
+
+
+def moteurs(recherche):
+    """Les moteurs, dans l'ordre : DuckDuckGo (celui de Viki), puis Bing, puis Mojeek."""
+    from urllib.parse import quote
+
+    def bing(q, n):
+        return parse_bing(_page("https://www.bing.com/search?setlang=fr&cc=FR&q=" + quote(q)), n)
+
+    def mojeek(q, n):
+        return parse_mojeek(_page("https://www.mojeek.com/search?lb=fr&q=" + quote(q)), n)
+    return [("DuckDuckGo", recherche), ("Bing", bing), ("Mojeek", mojeek)]
+
+
+def chercher(ville, recherche, pause=0.8):
+    """-> {clé: [(titre, url, extrait, date)]}. Une recherche après l'autre (sinon les moteurs bloquent),
+    et si un moteur ne répond pas ou renvoie une page vide, on passe au suivant."""
+    import time
+    out = {}
+    eng = [m for m in moteurs(recherche) if m[1] is not None]
+    k_eng = 0
+    for cle, _t, q in categories(ville):
+        res = []
+        while k_eng < len(eng) and not res:
+            try:
+                res = eng[k_eng][1](q, 8) or []
+            except Exception:
+                res = []
+            if not res:
+                k_eng += 1                            # ce moteur ne répond pas : on essaie le suivant
         propres = []
         for titre, url, ext in res:
-            if any(x in url for x in EXCLUS):
+            if not titre or any(x in url for x in EXCLUS):
                 continue
             propres.append((titre, url, ext, date_trouvee(f"{titre} {ext}")))
-        with lock:
-            out[cle] = propres[:7]
-    fils = [threading.Thread(target=une, args=(k, q), daemon=True) for k, _t, q in categories(ville)]
-    for f in fils:
-        f.start()
-    for f in fils:
-        f.join(30)
+        out[cle] = propres[:7]
+        time.sleep(pause)
+    out["_moteur"] = eng[k_eng][0] if k_eng < len(eng) else ""
     return out
 
 
@@ -106,11 +164,12 @@ class Fenetre(QWidget):
         self.cat = "concerts"
         self.setObjectName("sorties")
         self.setStyleSheet(self.CSS)
-        self.setWindowTitle("🎫 " + tr("Ça se passe près de toi") + f" — {ville}")
+        self.setWindowTitle("🎫 " + tr("Activités autour de moi") + f" — {ville}")
         self.resize(860, 680)
         v = QVBoxLayout(self)
         haut = QHBoxLayout()
-        self.titre = QLabel(f"<span style='font-size:17pt'><b>🎫 {tr('Ça se passe à')} {ville}</b></span>")
+        self.titre = QLabel(f"<span style='font-size:17pt'><b>🎫 {tr('Activités autour de moi')}</b></span>"
+                            f"  <span style='color:#a06a50'>📍 {html.escape(ville)}</span>")
         haut.addWidget(self.titre, 1)
         b = QPushButton("🔄 " + tr("Rechercher"))
         b.clicked.connect(self.lancer)
@@ -165,10 +224,16 @@ class Fenetre(QWidget):
         threading.Thread(target=travail, daemon=True).start()
 
     def _fini(self, r):
+        if not isinstance(r, Exception):
+            self.moteur = r.pop("_moteur", "")
         if isinstance(r, Exception) or not any(r.values()):
-            self.info.setText(tr("Je n'ai rien trouvé, ou internet ne répond pas. Réessaie dans un moment ?"))
+            self.info.setText(tr("Les moteurs de recherche ne m'ont rien renvoyé. Clique sur « Voir sur le web » "
+                                 "pour ouvrir la recherche dans ton navigateur."))
             if hasattr(self.comp, "say"):
-                self.comp.say("Je n'arrive pas à chercher les sorties pour l'instant… Internet est bien branché ?")
+                self.comp.say("Les moteurs de recherche ne me répondent pas… Je t'ai mis un bouton pour ouvrir la "
+                              "recherche dans ton navigateur !")
+            self.res = {}
+            self.choisir(self.cat)
             return
         self.res = r
         n = sum(len(x) for x in r.values())
@@ -199,6 +264,13 @@ class Fenetre(QWidget):
             lay.addWidget(vide)
         for titre, url, ext, date in items:
             lay.addWidget(self._carte(titre, url, ext, date))
+        q = dict((kk, qq) for kk, _ll, qq in categories(self.ville)).get(k, "")
+        bweb = QPushButton("🌐 " + tr("Voir sur le web"))
+        bweb.setToolTip(tr("Ouvre cette recherche dans ton navigateur"))
+        from urllib.parse import quote
+        bweb.clicked.connect(lambda _=False, qq=q: QDesktopServices.openUrl(
+            QUrl("https://duckduckgo.com/?kl=fr-fr&q=" + quote(qq))))
+        lay.addWidget(bweb, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addStretch(1)
         for w in [box] + box.findChildren(QWidget):
             w.setProperty("sans_theme", True)

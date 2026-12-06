@@ -553,7 +553,7 @@ class Aujourdhui(Deplacable, QWidget):
             ico, txt, kind = "☕", tr("Un petit café près de chez toi ?"), "cafe"
         bouton = None
         if hasattr(c, "open_sorties"):
-            bouton = ("🎫 " + tr("Concerts et sorties"), lambda: (self.hide(), c.open_sorties()))
+            bouton = ("🎫 " + tr("Activités autour de moi"), lambda: (self.hide(), c.open_sorties()))
         return Tuile(ico + " " + tr("Envie de sortir ?"), texte=txt, petit=tr("Clique : les lieux autour de toi"),
                      action=lambda: (self.hide(), c.nearby({"kind": kind, "cuisine": None, "near": ""}))
                      if hasattr(c, "nearby") else None, large=True, bouton=bouton)
