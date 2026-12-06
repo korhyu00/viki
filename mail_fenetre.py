@@ -27,7 +27,10 @@ ETIQUETTES = (
                                              r"meeting|cv\b|client|dossier"),
     ("sécurité", "🔐", "#FCEBEB", "#791F1F", r"mot de passe|connexion|s[ée]curit|code de v[ée]rif|verification code|"
                                              r"password|alerte"),
-    ("pub", "📣", "#F1EFE8", "#444441", r"promo|soldes|offre|newsletter|-\d+ ?%|d[ée]sabonn|unsubscribe|r[ée]duction"),
+    ("pub", "📣", "#F1EFE8", "#444441", r"promo|soldes|offres?\b|newsletter|-\d+ ?%|\d+ ?% de r|d[ée]sabonn|unsubscribe|"
+                                         r"r[ée]duction|black friday|cyber monday|dernier appel|bons? plans?|"
+                                         r"code promo|vente flash|ne manquez pas|@(crm|news|newsletter|marketing|info|"
+                                         r"promo|offres?)[.@]|^(info|news|newsletter|marketing|promo)@"),
 )
 def _L(*a):
     """Un QLabel que le thème de l'appli laisse tranquille (cette fenêtre a ses couleurs à elle)."""
@@ -54,7 +57,37 @@ QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: 
 QTextBrowser { background: #ffffff; color: #3d2733; border: none; font-size: 14px; }
 QFrame#panneau { background: #ffffff; border: 1px solid #f1dfe8; border-radius: 14px; }
 QFrame#viki { background: #EEEDFE; border-radius: 10px; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: #ecd3df; border-radius: 4px; min-height: 30px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 """
+
+# 🎨 les thèmes : chaque couleur du thème rose (l'original) est remplacée par celle du thème choisi
+THEMES_MAIL = (("nuit", "🌙 Nuit étoilée"), ("rose", "🌸 Rose Viki"), ("papier", "📜 Papier à lettres"),
+               ("menthe", "🌿 Menthe zen"))
+_NUIT = {"#fff7fb": "#151a2e", "#3d2733": "#e6e9f5", "#ffffff": "#1e2440", "#ecd3df": "#3a4268",
+         "#fde7ef": "#2e2a5c", "#d6457f": "#7F77DD", "#f1dfe8": "#2a3150", "#eeedfe": "#2e2a5c",
+         "#3c3489": "#CECBF6", "#8d7482": "#aab0cc",
+         "#fbeaf0": "#4B1528", "#72243e": "#F4C0D1", "#faeeda": "#412402", "#633806": "#FAC775",
+         "#e1f5ee": "#04342C", "#085041": "#9FE1CB", "#fcebeb": "#501313", "#791f1f": "#F7C1C1",
+         "#f1efe8": "#2C2C2A", "#444441": "#D3D1C7", "#e6f1fb": "#042C53", "#0c447c": "#B5D4F4",
+         "#faece7": "#4A1B0C", "#712b13": "#F5C4B3", "#eaf3de": "#173404", "#27500a": "#C0DD97"}
+_PAPIER = {"#fff7fb": "#f4ead7", "#3d2733": "#3a2a1a", "#ffffff": "#fffaf0", "#ecd3df": "#dcc8a4",
+           "#fde7ef": "#f3e2c4", "#d6457f": "#A32D2D", "#f1dfe8": "#dcc8a4", "#eeedfe": "#FAEEDA",
+           "#3c3489": "#633806", "#8d7482": "#7a5a35"}
+_MENTHE = {"#fff7fb": "#f1faf6", "#3d2733": "#173b30", "#ecd3df": "#cfe9dd", "#fde7ef": "#e3f4ec",
+           "#d6457f": "#1D9E75", "#f1dfe8": "#cfe9dd", "#eeedfe": "#E1F5EE", "#3c3489": "#085041",
+           "#8d7482": "#5f7a70"}
+PALETTES = {"rose": {}, "nuit": _NUIT, "papier": _PAPIER, "menthe": _MENTHE}
+_HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
+
+
+def peindre(texte, theme):
+    pal = PALETTES.get(theme, {})
+    if not pal or not texte:
+        return texte
+    return _HEX.sub(lambda mo: pal.get(mo.group(0).lower(), mo.group(0)), texte)
 
 
 def teinte(cle):
@@ -69,8 +102,23 @@ def initiales(nom):
     return (mots[0][0] + (mots[1][0] if len(mots) > 1 else (mots[0][1] if len(mots[0]) > 1 else ""))).upper()
 
 
+URL_RE = re.compile(r"(https?://|www\.)\S+", re.I)
+
+
+def nettoyer(texte):
+    """Les longs liens de pub (pistage) deviennent « 🔗 lien (site) » : lisible, et plus rien ne déborde."""
+    def court(mo):
+        u = mo.group(0)
+        site = re.sub(r"^(https?://)?(www\.)?", "", u, flags=re.I).split("/")[0].split("?")[0][:40]
+        return f"🔗 {tr('lien')} ({site})"
+    t = URL_RE.sub(court, texte or "")
+    t = re.sub(r"\S{60,}", lambda mo: mo.group(0)[:40] + "…", t)          # les autres mots interminables
+    t = re.sub(r"[ \t]+\n", "\n", t)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
 def etiquette(m):
-    t = f"{m.get('sujet', '')} {m.get('adresse', '')} {(m.get('texte') or '')[:600]}".lower()
+    t = f"{m.get('adresse', '')} {m.get('sujet', '')} {(m.get('texte') or '')[:600]}".lower()
     for nom, ico, fond, enc, motif in ETIQUETTES:
         if re.search(motif, t):
             return nom, ico, fond, enc
@@ -78,7 +126,8 @@ def etiquette(m):
 
 
 def apercu(m, n=90):
-    t = re.sub(r"\s+", " ", (m.get("texte") or "")).strip()
+    t = re.sub(r"\s+", " ", URL_RE.sub("", m.get("texte") or "")).strip()
+    t = re.sub(r"\S{40,}", "", t).strip()
     return (t[:n] + "…") if len(t) > n else (t or tr("(pas de texte)"))
 
 
@@ -86,7 +135,10 @@ def petit_mot(m):
     """Une phrase de Viki sur le mail, faite sur place (sans IA, rien n'est envoyé)."""
     nom = (m.get("de") or "").split("<")[0].strip() or tr("Quelqu'un")
     et = etiquette(m)[0]
-    phrase = re.split(r"(?<=[.!?])\s", re.sub(r"\s+", " ", (m.get("texte") or "")).strip())[0][:160]
+    propre = re.sub(r"\s+", " ", re.sub(r"\S{40,}", "", URL_RE.sub(" ", m.get("texte") or ""))).strip()
+    phrases = [x for x in re.split(r"(?<=[.!?])\s", propre) if len(re.findall(r"[a-zA-ZÀ-ÿ]", x)) > 8]
+    phrase = (phrases[0] if phrases else html.unescape(m.get("sujet") or ""))[:160]
+    phrase = phrase[:1].upper() + phrase[1:]
     debut = {"achat": tr("Une histoire d'achat ou de colis."), "travail": tr("Ça parle de travail."),
              "sécurité": tr("Attention, c'est un mail de sécurité : vérifie bien l'expéditeur."),
              "pub": tr("Ça ressemble à de la pub.")}.get(et, "")
@@ -171,6 +223,14 @@ class Case(QFrame):
         self.choisi(False)
 
     def choisi(self, oui):
+        self._choisi(oui)
+        if self.fen.__dict__.get("theme"):
+            self.setProperty("orig_ss", self.styleSheet())
+            n = peindre(self.styleSheet(), self.fen.theme)
+            self.setProperty("th_ss", n)
+            self.setStyleSheet(n)
+
+    def _choisi(self, oui):
         if self.style_ == "messagerie":
             fond = "#fde7ef" if oui else "transparent"
             bord = "none"
@@ -192,7 +252,8 @@ class MailWindow(QWidget):
         self.cases = []
         self.setObjectName("mailwin")
         self.setProperty("sans_theme", True)
-        self.setStyleSheet(CSS)
+        self.theme = comp.cfg.get("mail_theme", "nuit")
+        self._css()
         self.setWindowTitle("📧 " + tr("Mes mails") + " — " + comp.char.get("name", "Viki"))
         self.resize(1040, 660)
         v = QVBoxLayout(self)
@@ -202,11 +263,20 @@ class MailWindow(QWidget):
         haut.addWidget(self.titre, 1)
         haut.addWidget(_L(tr("Style :")))
         self.style_box = QComboBox()
+        self.style_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         for k, lab in STYLES:
             self.style_box.addItem(tr(lab), k)
         self.style_box.setCurrentIndex(max(0, self.style_box.findData(comp.cfg.get("mail_style", "cartes"))))
         self.style_box.currentIndexChanged.connect(self._style_change)
         haut.addWidget(self.style_box)
+        haut.addWidget(_L(tr("Thème :")))
+        self.theme_box = QComboBox()
+        self.theme_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        for k, lab in THEMES_MAIL:
+            self.theme_box.addItem(tr(lab), k)
+        self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(comp.cfg.get("mail_theme", "nuit"))))
+        self.theme_box.currentIndexChanged.connect(self._theme_change)
+        haut.addWidget(self.theme_box)
         b = QPushButton("🔄 " + tr("Actualiser"))
         b.clicked.connect(self.refresh)
         haut.addWidget(b)
@@ -216,9 +286,12 @@ class MailWindow(QWidget):
         self.zone = QScrollArea()
         self.zone.setWidgetResizable(True)
         self.zone.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.zone.setMinimumWidth(340)
         corps.addWidget(self.zone, 11)
         pan = _F()
         pan.setObjectName("panneau")
+        pan.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)   # le contenu ne l'élargit pas
+        pan.setMinimumWidth(360)
         pv = QVBoxLayout(pan)
         pv.setContentsMargins(14, 12, 14, 12)
         self.viki = _F()
@@ -227,17 +300,21 @@ class MailWindow(QWidget):
         vh.setContentsMargins(10, 6, 10, 6)
         self.viki_txt = _L()
         self.viki_txt.setWordWrap(True)
+        self.viki_txt.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.viki_txt.setStyleSheet("color:#3C3489; font-size:12px;")
         vh.addWidget(_L("✨"))
         vh.addWidget(self.viki_txt, 1)
         pv.addWidget(self.viki)
         self.entete = _L()
         self.entete.setWordWrap(True)
+        self.entete.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.entete.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         pv.addWidget(self.entete)
         self.view = QTextBrowser()
         self.view.setOpenExternalLinks(False)
         self.view.setOpenLinks(False)
+        from PyQt6.QtGui import QTextOption
+        self.view.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         pv.addWidget(self.view, 1)
         rang = QHBoxLayout()
         for lab, fn, nom in (("🔊 " + tr("Lire"), self.read, "principal"), ("✓ " + tr("Marquer comme lu"), self.mark, ""),
@@ -253,9 +330,46 @@ class MailWindow(QWidget):
         self.fill()
 
     def _marquer(self):
-        """Le thème de l'appli ne repeint pas cette fenêtre : elle a ses propres couleurs douces."""
+        """Le thème de l'appli ne repeint pas cette fenêtre : elle a ses propres couleurs (le thème des mails)."""
         for w in [self] + self.findChildren(QWidget):
             w.setProperty("sans_theme", True)
+            if w is self:
+                continue
+            ss = w.styleSheet()
+            if ss and ss != w.property("th_ss"):          # une feuille de style neuve : c'est l'originale (rose)
+                w.setProperty("orig_ss", ss)
+            o = w.property("orig_ss")
+            if o:
+                n = peindre(o, self.theme)
+                w.setProperty("th_ss", n)
+                if n != ss:
+                    w.setStyleSheet(n)
+            if isinstance(w, QLabel):
+                t = w.text()
+                if t != w.property("th_txt"):             # un texte neuf : c'est l'original
+                    w.setProperty("orig_txt", t)
+                o = w.property("orig_txt") or ""
+                if "#" in o:
+                    n = peindre(o, self.theme)
+                    w.setProperty("th_txt", n)
+                    if n != t:
+                        w.setText(n)
+
+    def _css(self):
+        css = peindre(CSS, self.theme)
+        if self.theme == "papier":
+            css += "\nQWidget#mailwin, QLabel, QTextBrowser { font-family: serif; }"
+        self.setStyleSheet(css)
+
+    def _theme_change(self):
+        self.theme = self.theme_box.currentData() or "nuit"
+        self.comp.cfg["mail_theme"] = self.theme
+        try:
+            self.comp.save_cfg()
+        except Exception:
+            pass
+        self._css()
+        self._marquer()
 
     # ---------- remplissage
     def _style(self):
@@ -337,7 +451,8 @@ class MailWindow(QWidget):
             f"<span style='color:#8d7482'>{html.escape(m.get('de', ''))} &lt;{html.escape(m.get('adresse', ''))}&gt;"
             f" · {html.escape(m.get('date', ''))}</span>  "
             f"<span style='background:{et[2]}; color:{et[3]}'>&nbsp;{et[1]} {html.escape(tr(et[0]))}&nbsp;</span>")
-        txt = m.get("texte") or tr("(pas de texte)")
+        txt = nettoyer(m.get("texte") or "") or tr("(pas de texte)")
+        self._marquer()
         self.view.setHtml("<div style='line-height:150%'>" + html.escape(txt).replace("\n", "<br>") + "</div>")
 
     def cur(self):
@@ -346,8 +461,9 @@ class MailWindow(QWidget):
     # ---------- actions (comme avant)
     def read(self):
         m = self.cur()
-        if m:
-            self.comp.mail_read(m)
+        if m:                                        # sans les liens : Viki ne lit pas des adresses interminables
+            t = re.sub(r"\S{40,}", "", URL_RE.sub("", m.get("texte") or ""))
+            self.comp.mail_read(dict(m, texte=re.sub(r"[ \t]+", " ", t)))
 
     def summary(self):
         if self.items:
