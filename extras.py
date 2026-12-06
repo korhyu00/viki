@@ -856,6 +856,12 @@ NAVIGATEURS_MPRIS = ("firefox", "chromium", "chrome", "brave", "vivaldi", "libre
                      "plasma-browser-integration", "floorp", "waterfox")
 AUDIO_EXT = re.compile(r"\.(mp3|flac|ogg|oga|opus|m4a|aac|wav|wma|alac|ape)(\?|$)", re.I)
 _VIDEO = [-1e9, None]
+_INFO = {}
+
+
+def media_info():
+    """Les détails de la vidéo en cours (titre brut, url, artiste, durée en s, lecteur), ou {}."""
+    return dict(_INFO) if _VIDEO[1] else {}
 
 
 def video_en_cours():
@@ -902,8 +908,17 @@ def video_en_cours():
                 continue                                   # c'est de la musique, pas une vidéo
             if nav and re.search(r"spotify|deezer|soundcloud|youtube music|apple music|tidal|qobuz", titre, re.I):
                 continue
+            brut = titre
             if not titre and url:
                 titre = os.path.basename(url.split("?")[0])
+            art = md.get("xesam:artist") or ""
+            art = ", ".join(str(x) for x in art) if isinstance(art, (list, tuple)) else str(art)
+            try:
+                duree = float(md.get("mpris:length") or 0) / 1e6
+            except Exception:
+                duree = 0.0
+            _INFO.clear()
+            _INFO.update(titre=brut or titre, url=url, artiste=art, duree=duree, lecteur=nom.split(".")[0])
             res = (nom.split(".")[0], titre)
             break
     except Exception:

@@ -6030,6 +6030,12 @@ class Companion(QWidget):
                     if tp is not None and self.cfg.get("danse_rythme", True) and self.cfg.get("music_dance", True) \
                             and (title != self.music_title or time.monotonic() - tp.vu > 60):
                         tp.mesurer()                           # le tempo de cette chanson (son analysé, pas gardé)
+                if playing and title and title != self.music_title:
+                    try:
+                        self.music_artist = subprocess.run([pc, "metadata", "artist"], capture_output=True, text=True,
+                                                           timeout=3).stdout.strip()
+                    except Exception:
+                        self.music_artist = ""
                 if playing and title and title != self.music_title and self.cfg.get("music_dance", True):
                     self.music_title = title
                     self.bridge.music_started.emit()
@@ -6041,7 +6047,17 @@ class Companion(QWidget):
     def _on_music_started(self):
         self._auto_outfit()                           # tenue « musique »
         if random.random() < 0.4 and not self.bubble_text and not self._talking(time.monotonic()):
-            self.say_from("musique")
+            info = None
+            if regard and self.cfg.get("commente_ecran", True) and random.random() < 0.6:
+                try:                                  # 🎵 juste le nom de la chanson (et l'artiste), jamais le fichier
+                    info = regard.analyser_media(self.music_title or "", artiste=self.__dict__.get("music_artist", ""))
+                    info["genre"] = "musique"
+                except Exception:
+                    info = None
+            if info and info.get("titre") and len(info["titre"]) <= 60:
+                self.say(regard.phrase_media(info))
+            else:
+                self.say_from("musique")
 
     # ---------- batterie
     def _check_battery(self):
@@ -21727,6 +21743,15 @@ class Companion(QWidget):
                              delay=int((max(4.0, len(txt or "") * 0.065) + 2) * 1000) if txt else 0)
         self._bg(travail, fini)
 
+    def _media_info(self, t, site="", video=True, lecteur=""):
+        """🎬 Ce que c'est vraiment (série, film, anime, musique, manga) et son nom seul, sans le chemin du fichier."""
+        try:
+            mi = extras.media_info() if (extras and video) else {}
+            return regard.analyser_media(mi.get("titre") or t, mi.get("url", ""), mi.get("artiste", ""),
+                                         mi.get("duree", 0.0), mi.get("lecteur", "") or lecteur, site)
+        except Exception:
+            return {"genre": "video" if video else "", "titre": t}
+
     def _regard_tick(self):
         """Chaque minute : jeu en cours (nom, présence) et, de temps en temps, un mot sur ce que tu regardes."""
         if not regard or GUEST or not getattr(self, "brain", None):
@@ -21750,7 +21775,8 @@ class Companion(QWidget):
             self._spectateur_m = mono
             if self.sleeping and not self.fs_hidden:        # un film commence : elle se réveille pour regarder
                 self.sleeping = False
-        if not self.cfg.get("commente_ecran", True) or B.cat not in ("video", "web"):
+        liseuse = any(k in (B.app or "").lower() for k in regard.LISEUSES)
+        if not self.cfg.get("commente_ecran", True) or (B.cat not in ("video", "web") and not liseuse):
             self._regard_titre = None
             return
         t, site = regard.commentable(B.title)
@@ -21765,8 +21791,12 @@ class Companion(QWidget):
             if video and not self.fs_hidden and not self.sleeping:
                 self._idle_anim(mono, "regarde")            # elle tourne les yeux vers ta vidéo
             return
+        brut = re.sub(regard.LECTEURS, "", re.sub(regard.NAVIGATEURS, "", B.title or "", flags=re.I), flags=re.I).strip()
+        info = self._media_info(brut or t, site, video, B.app or "")
         if vivante and mono - vu[1] >= 45:
-            vivante.noter(self.cfg, "film" if video and not site else "video" if video else "site", t)
+            vivante.noter(self.cfg, {"film": "film", "serie": "film", "anime": "film", "musique": "musique",
+                                     "manga": "site"}.get(info.get("genre"), "video" if video else "site"),
+                          info.get("titre") or t)
         if vu[2] or mono - vu[1] < 45:
             return
         ecart = 8 * 60 if video else 45 * 60
@@ -21780,12 +21810,19 @@ class Companion(QWidget):
         self._regard_dit = mono
         cat = B.cat
         dire = (lambda x: self.chuchoter(x)) if cat == "video" and copine else self.say
+        if not info.get("titre"):                            # vidéo perso, titre vide : pas de commentaire
+            return
+        media = info.get("genre") in ("serie", "anime", "film", "musique", "manga") or video
         if self.ia_remote() or not self.ollama_ok:          # le titre ne part pas sur internet tout seul
-            return dire(regard.modele(cat, t))
-        prompt = regard.COMMENT_PROMPT.format(nom=self.char.get("name", "Viki"),
-                                              verbe="regarde la vidéo" if cat == "video" else "lit la page",
-                                              titre=t, site=f" sur {site}" if site else "",
-                                              langue=self._langue_nom() if copine else "français")
+            return dire(regard.phrase_media(info) if media else regard.modele(cat, t))
+        if media:
+            prompt = regard.COMMENT_MEDIA.format(nom=self.char.get("name", "Viki"), desc=regard.description_media(info),
+                                                 site=f" sur {site}" if site else "",
+                                                 langue=self._langue_nom() if copine else "français")
+        else:
+            prompt = regard.COMMENT_PROMPT.format(nom=self.char.get("name", "Viki"), verbe="lit la page",
+                                                  titre=t, site=f" sur {site}" if site else "",
+                                                  langue=self._langue_nom() if copine else "français")
 
         def travail():
             body = {"model": self.modele_discussion(), "stream": False, "keep_alive": "2m",
