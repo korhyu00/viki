@@ -15,7 +15,7 @@ import time
 import wave
 
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF
-from PyQt6.QtGui import (QColor, QPainter, QPen, QFont, QCursor, QPainterPath, QLinearGradient, QBrush,
+from PyQt6.QtGui import (QColor, QPainter, QPen, QFont, QCursor, QPainterPath, QLinearGradient, QBrush, QRadialGradient,
                          QFontMetricsF)
 from PyQt6.QtWidgets import (QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QSizePolicy, QScrollArea,
                              QFrame, QApplication)
@@ -829,7 +829,7 @@ def decor_salle(p, t):
         p.setPen(QPen(QColor(255, 255, 255, 18), 18))
         p.drawLine(160 + i * 300, 360, 260 + i * 300, 150)
     glow = 0.85 + 0.15 * math.sin(t * 5)
-    texte(p, "VIKI GYM", 640, 110, 50, col=QColor(255, 111, 191).name(), contour=QColor(255, 46, 154, int(120 * glow)).name(QColor.NameFormat.HexArgb))
+    texte(p, "VIKI GYM", 640, 110, 50, col="#ffd04a", contour=QColor(255, 170, 20, int(120 * glow)).name(QColor.NameFormat.HexArgb))
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor("#3a3e4c"))
     p.drawRoundedRect(QRectF(40, 410, 300, 22), 6, 6)
@@ -1152,7 +1152,7 @@ class Scene(QWidget):
             self._carte_suivante(p)
         # --- le haut : nom de l'exercice
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(10, 8, 20, 185))
+        p.setBrush(HUD)
         p.drawRoundedRect(QRectF(24, 20, 560, 96), 22, 22)
         if self.compte > 0 and e and e[0] != "repos":
             titre, sous = tr(EXOS[e[1]]["nom"]), tr("Prépare-toi… ça commence dans") + f" {max(1, math.ceil(self.compte))}"
@@ -1197,54 +1197,60 @@ class Scene(QWidget):
         if e and not self.fini and e[0] != "repos" and e[1] in MUSCLES:
             mus = tr("Muscles :") + " " + tr(MUSCLES[e[1]])
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(10, 8, 20, 185))
+            p.setBrush(HUD)
             p.drawRoundedRect(QRectF(24, 108, 560, 34), 0, 0)
             p.drawRoundedRect(QRectF(24, 108, 560, 44), 22, 22)
-        texte(p, titre, 48, 72, 40 if len(titre) < 26 else 30, contour=None)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(OR))
+        p.drawRect(QRectF(24, 28, 6, 80))
+        titre = titre.upper()
+        texte(p, titre, 48, 72, 40 if len(titre) < 24 else 28, contour=None)
         if sous:
             texte(p, sous, 50, 102, 20, col="#cfd3ff", contour=None, gras=False)
         if mus:
-            texte(p, mus, 50, 136, 18 if len(mus) < 52 else 16, col="#ffd36a", contour=None, gras=False)
+            texte(p, mus, 50, 136, 18 if len(mus) < 52 else 16, col=OR, contour=None, gras=False)
         # barre de séance
         fait = max(0, self.i) / max(1, len(self.plan))
         p.setBrush(QColor(255, 255, 255, 40))
         p.drawRoundedRect(QRectF(24, H0 - 30, W0 - 48, 12), 6, 6)
-        p.setBrush(QColor("#ff5fa8" if self.lieu == "maison" else "#3fd0ff"))
+        p.setBrush(QColor(OR))
         p.drawRoundedRect(QRectF(24, H0 - 30, (W0 - 48) * (1.0 if self.fini else fait), 12), 6, 6)
         # combo et XP
-        p.setBrush(QColor(10, 8, 20, 185))
+        p.setBrush(HUD)
         p.drawRoundedRect(QRectF(24, 164, 250, 60), 20, 20)
-        texte(p, f"COMBO x{self.combo}", 44, 206, 30, col="#ffd36a", contour=None)
+        texte(p, f"COMBO x{self.combo}", 44, 206, 30, col=OR, contour=None)
         p.drawRoundedRect(QRectF(24, 234, 250, 44), 16, 16)
         niv, dans, besoin = niveau_xp(self.fen.xp_total() + self.xp_seance)
-        p.setBrush(QColor("#7be27b"))
+        gx = QLinearGradient(34, 0, 264, 0)
+        gx.setColorAt(0, QColor(OR))
+        gx.setColorAt(1, QColor("#ffffff"))
+        p.setBrush(gx)
         p.drawRoundedRect(QRectF(34, 246, 230 * dans / besoin, 20), 10, 10)
         texte(p, tr("NIVEAU") + f" {niv} · +{self.xp_seance} XP", 149, 262, 16, contour="#1a0826", align="c", gras=False, ep=4)
         # compteur à droite
         if e and self.compte <= 0 and not self.fini:
             typ, exo, n = e
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(10, 8, 20, 185))
+            p.setBrush(HUD)
             if typ == "repos" or EXOS[exo].get("duree") or self.chrono:
                 reste = max(0.0, n - self.t_etape)
-                self._anneau(p, W0 - 140, 120, 90, reste / max(1, n), "#2fb8ff" if typ == "repos" else "#ffd36a",
+                self._anneau(p, W0 - 140, 120, 90, reste / max(1, n), "#d8d4c8" if typ == "repos" else OR,
                              f"{int(math.ceil(reste))}", tr("secondes"))
             else:
                 p.drawRoundedRect(QRectF(W0 - 280, 20, 256, 170), 26, 26)
                 k = 1 + 0.25 * math.exp(-(self.horloge - self.pulse_t) * 8)
-                col = "#3fd0ff" if self.lieu == "salle" else "#ff5fa8"
-                texte(p, f"{self.reps}", W0 - 196, 140, 112 * k, col=col, contour="#ffffff", align="c", ep=6)
+                texte(p, f"{self.reps}", W0 - 196, 140, 112 * k, col=OR, contour="#111111", align="c", ep=6)
                 texte(p, f"/ {n}", W0 - 96, 140, 44, contour=None, align="c")
-                texte(p, tr("RÉPÉTITIONS"), W0 - 152, 172, 18, col="#cfd3ff", contour=None, align="c", gras=False)
+                texte(p, tr("RÉPÉTITIONS"), W0 - 152, 172, 18, col=GRIS, contour=None, align="c", gras=False)
                 if t - self.pulse_t < 0.6:
                     texte(p, f"+{10 if self.mode_bra else 5} XP", W0 / 2 + 180, 300 - 90 * (t - self.pulse_t), 32,
-                          col="#7be27b", alpha=1 - (t - self.pulse_t) / 0.6)
+                          col=OR2, alpha=1 - (t - self.pulse_t) / 0.6)
         # compte à rebours
         if self.compte > 0 and not self.fini:
             c = max(1, math.ceil(self.compte))
             frac = c - self.compte
             x_c = W0 / 2 if self.i < 0 else W0 - 250          # à côté du coach, pour qu'on voie sa position de départ
-            texte(p, str(c), x_c, 470, 210 * (1 + 0.3 * (1 - frac)), col="#ffffff", contour="#1a0826", align="c", ep=14,
+            texte(p, str(c), x_c, 470, 210 * (1 + 0.3 * (1 - frac)), col=OR, contour="#111111", align="c", ep=14,
                   alpha=0.95)
         # bulle du coach
         if self.bulle and self.horloge - self.bulle_t < self.bulle_d:
@@ -1258,13 +1264,13 @@ class Scene(QWidget):
         if t - self.flash_t < 0.25:
             p.fillRect(QRectF(0, 0, W0, H0), QColor(220, 245, 255, int(200 * (1 - (t - self.flash_t) / 0.25))))
         if self.fini:
-            texte(p, tr("BRAVO !"), W0 / 2, 330, 150, col="#ffd36a", contour="#1a0826", align="c", ep=14)
+            texte(p, tr("BRAVO !"), W0 / 2, 330, 150, col=OR, contour="#1a0826", align="c", ep=14)
             rnd = random.Random(7)
             for i in range(70):
                 x = rnd.uniform(0, W0)
                 y = (rnd.uniform(-300, 0) + (t - getattr(self, "_t_fin", t)) * rnd.uniform(200, 450)) % (H0 + 300) - 100
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(rnd.choice(["#ff5fa8", "#ffd36a", "#2fb8ff", "#7be27b"])))
+                p.setBrush(QColor(rnd.choice([OR, OR2, "#ffffff", "#c9c5ba"])))
                 p.drawRect(QRectF(x, y, 12, 18))
         if self.pause:
             p.fillRect(QRectF(0, 0, W0, H0), QColor(10, 8, 20, 150))
@@ -1281,8 +1287,10 @@ class Scene(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(0, 0, 0, 90))
         p.drawRoundedRect(r.translated(4, 6), 24, 24)
-        p.setBrush(QColor("#f4f6f5"))
-        p.drawRoundedRect(r, 24, 24)
+        p.setBrush(QColor("#1a1b1f"))
+        p.setPen(QPen(QColor(OR), 2))
+        p.drawRoundedRect(r, 10, 10)
+        p.setPen(Qt.PenStyle.NoPen)
         blocs, k, serie, total = [], 0, 1, 1
         for jj, x in enumerate(self.plan):
             if x[0] == "exo" and (not blocs or blocs[-1] != x[1]):
@@ -1307,10 +1315,10 @@ class Scene(QWidget):
                 haut += " · " + tr("série") + f" {serie}/{total}"
         elif typ == "calme":
             haut += " · " + tr("retour au calme")
-        texte(p, haut, r.left() + 22, r.top() + 38, 20, col="#0b3fb8", contour=None)
+        texte(p, haut, r.left() + 22, r.top() + 38, 20, col=OR, contour=None)
         vr = QRectF(r.left() + 18, r.top() + 54, r.width() - 36, 232)
         path = QPainterPath()
-        path.addRoundedRect(vr, 14, 14)
+        path.addRoundedRect(vr, 6, 6)
         p.save()
         p.setClipPath(path)
         if not hasattr(self, "_co_suivant"):
@@ -1325,7 +1333,7 @@ class Scene(QWidget):
             pass
         p.restore()
         nom = tr(E["nom"])
-        texte(p, nom, r.left() + 22, vr.bottom() + 42, 32 if len(nom) < 24 else 24, col="#14181c", contour=None)
+        texte(p, nom.upper(), r.left() + 22, vr.bottom() + 42, 30 if len(nom) < 22 else 22, col=TEXTE, contour=None)
         if E.get("duree") or (self.chrono and typ == "exo"):
             dose = f"{n} " + tr("secondes")
         elif E.get("cotes") or E.get("alterne"):
@@ -1334,20 +1342,20 @@ class Scene(QWidget):
             dose = f"{n} " + tr("répétitions")
         if E.get("cotes"):
             dose += " · " + tr("le coach change de côté à la moitié")
-        texte(p, dose, r.left() + 22, vr.bottom() + 74, 18, col="#0b3fb8", contour=None)
-        texte(p, "💪 " + tr(MUSCLES.get(exo, "")), r.left() + 22, vr.bottom() + 102, 15, col="#5a6470", contour=None,
+        texte(p, dose, r.left() + 22, vr.bottom() + 74, 18, col=OR, contour=None)
+        texte(p, "💪 " + tr(MUSCLES.get(exo, "")), r.left() + 22, vr.bottom() + 102, 15, col=GRIS, contour=None,
               gras=False)
         texte(p, "✓ " + tr(E["conseils"][0]), r.left() + 22, vr.bottom() + 128, 15 if len(tr(E["conseils"][0])) < 58 else 12,
-              col="#2a6a3a", contour=None, gras=False)
+              col="#e8e4d8", contour=None, gras=False)
 
     def _anneau(self, p, cx, cy, r, frac, col, txt, sous):
         p.setPen(QPen(QColor(255, 255, 255, 40), 14))
-        p.setBrush(QColor(10, 8, 20, 185))
+        p.setBrush(HUD)
         p.drawEllipse(QPointF(cx, cy), r, r)
         p.setPen(QPen(QColor(col), 14, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), 90 * 16, int(360 * 16 * frac))
         texte(p, txt, cx, cy + r * 0.28, r * 0.8, contour=None, align="c")
-        texte(p, sous, cx, cy + r * 0.62, r * 0.22, col="#cfd3ff", contour=None, align="c", gras=False)
+        texte(p, sous, cx, cy + r * 0.62, r * 0.22, col=GRIS, contour=None, align="c", gras=False)
         p.setPen(Qt.PenStyle.NoPen)
 
     def _bulle(self, p, x, y, s, a):
@@ -1390,6 +1398,39 @@ def niveau_xp(xp):
     return niv, xp, besoin
 
 
+# ================================================================== le thème « Champion » (acier et or)
+OR, OR2, ACIER, ACIER2, BORD, TEXTE, GRIS = "#ffc21a", "#ffdb6e", "#1a1b1f", "#24262c", "#4a4a50", "#f6f3ea", "#a8a49a"
+HUD = QColor(18, 19, 22, 215)
+
+
+def biseau(p, r, fond, cut=12, bord=None):
+    """Un rectangle aux coins coupés (le style du thème Champion)."""
+    from PyQt6.QtGui import QPolygonF
+    pts = [QPointF(r.left() + cut, r.top()), QPointF(r.right(), r.top()), QPointF(r.right() - cut, r.bottom()),
+           QPointF(r.left(), r.bottom())]
+    p.setPen(QPen(QColor(bord), 2) if bord else Qt.PenStyle.NoPen)
+    p.setBrush(fond if isinstance(fond, (QColor, QLinearGradient)) else QColor(fond))
+    p.drawPolygon(QPolygonF(pts))
+
+
+def fond_champion(p, r):
+    """L'arrière-plan des vignettes : acier sombre, sol, halo doré."""
+    g = QLinearGradient(r.topLeft(), r.bottomLeft())
+    g.setColorAt(0, QColor("#2a2b30"))
+    g.setColorAt(1, QColor("#16171a"))
+    p.fillRect(r, g)
+    p.fillRect(QRectF(r.left(), r.bottom() - r.height() * 0.15, r.width(), r.height() * 0.15), QColor("#3a3b40"))
+    halo = QRadialGradient(r.center().x(), r.bottom() - r.height() * 0.22, r.width() * 0.42)
+    c = QColor(OR)
+    c.setAlpha(55)
+    halo.setColorAt(0, c)
+    c.setAlpha(0)
+    halo.setColorAt(1, c)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(halo)
+    p.drawEllipse(QPointF(r.center().x(), r.bottom() - r.height() * 0.22), r.width() * 0.42, r.height() * 0.4)
+
+
 # ================================================================== la vignette d'un exercice (aperçu animé)
 _COACHS_VIGNETTE = {}
 
@@ -1400,12 +1441,7 @@ def dessiner_vignette(p, r, exo, coach="viki", lieu="maison", t=0.0, halteres=Fa
     p.save()
     p.setClipRect(r)
     if fond:
-        g = QLinearGradient(r.topLeft(), r.bottomLeft())
-        g.setColorAt(0, QColor("#e9eef6" if lieu == "maison" else "#2a2f3e"))
-        g.setColorAt(1, QColor("#d6dfec" if lieu == "maison" else "#1c2030"))
-        p.fillRect(r, g)
-        p.fillRect(QRectF(r.left(), r.bottom() - r.height() * 0.16, r.width(), r.height() * 0.16),
-                   QColor("#c9a77a" if lieu == "maison" else "#3a3e4c"))
+        fond_champion(p, r)
     sol = r.bottom() - r.height() * 0.1
     if E.get("vue") == "profil":
         import sport_profil as SPR
@@ -1435,16 +1471,12 @@ def dessiner_vignette(p, r, exo, coach="viki", lieu="maison", t=0.0, halteres=Fa
 # ================================================================== la carte du corps (clic sur les zones)
 class CarteCorps(QWidget):
     """Deux silhouettes (de face, de dos) : un clic sur une zone la sélectionne ou la retire."""
-    COUL = {True: "#ff5fa8", False: "#4a4458"}
+    COUL = {True: OR, False: "#3a3b40"}
 
     @staticmethod
     def c(hexc):
-        """La couleur dans le thème de Viki (comme le reste de la fenêtre)."""
-        try:
-            import themes
-            return QColor(themes.color(hexc))
-        except Exception:
-            return QColor(hexc)
+        """Les couleurs du thème Champion (le sport garde son propre thème)."""
+        return QColor({"#26232d": ACIER, "#1a1424": "#0c0d0f", "#34303d": "#2a2b30", "#8f88a3": GRIS}.get(hexc, hexc))
 
     def __init__(self, fen, k=1.0):
         super().__init__()
@@ -1555,16 +1587,15 @@ class CarteExo(QWidget):
         self.decal = random.random() * 3
 
     def paintEvent(self, _e):
-        c = CarteCorps.c
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        p.setPen(QPen(c("#3a3644"), 1.5))
-        p.setBrush(c("#2a2731"))
-        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 16, 16)
+        p.setPen(QPen(QColor(BORD), 1.5))
+        p.setBrush(QColor("#202126"))
+        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 8, 8)
         vr = QRectF(10, 10, w - 20, h * 0.64)
         path = QPainterPath()
-        path.addRoundedRect(vr, 12, 12)
+        path.addRoundedRect(vr, 6, 6)
         p.save()
         p.setClipPath(path)
         t = getattr(self.fen, "t_apercu", 0.0) + self.decal
@@ -1573,18 +1604,16 @@ class CarteExo(QWidget):
         except Exception:
             pass
         p.restore()
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(c("#ff5fa8"))
-        p.drawEllipse(QPointF(vr.left() + 24, vr.top() + 24), 16, 16)
-        texte(p, str(self.num), vr.left() + 24, vr.top() + 31, 18, col="#ffffff", contour=None, align="c")
+        biseau(p, QRectF(vr.left(), vr.top() + 10, 56, 32), OR, 10)
+        texte(p, f"#{self.num}", vr.left() + 27, vr.top() + 34, 19, col="#000000", contour=None, align="c")
         y = vr.bottom() + 30
-        nom = tr(EXOS[self.exo]["nom"])
-        texte(p, nom, 16, y, 19 if len(nom) < 26 else 15, col=c("#ece9f2").name(), contour=None)
-        texte(p, self.dose, 16, y + 27, 16, col=c("#ff5fa8").name(), contour=None)
-        texte(p, "💪 " + tr(MUSCLES.get(self.exo, "")), 16, y + 52, 13, col=c("#9b96a8").name(), contour=None, gras=False)
+        nom = tr(EXOS[self.exo]["nom"]).upper()
+        texte(p, nom, 16, y, 18 if len(nom) < 26 else 14, col=TEXTE, contour=None)
+        texte(p, self.dose.upper(), 16, y + 28, 18, col=OR, contour=None)
+        texte(p, tr(MUSCLES.get(self.exo, "")), 16, y + 53, 13, col=GRIS, contour=None, gras=False)
         cons = QFontMetricsF(_police(13, False)).elidedText("✓ " + tr(EXOS[self.exo]["conseils"][0]),
                                                            Qt.TextElideMode.ElideRight, w - 32)
-        texte(p, cons, 16, y + 76, 13, col=c("#4fbf6a").name(), contour=None, gras=False)
+        texte(p, cons, 16, y + 77, 13, col="#e8e4d8", contour=None, gras=False)
         p.end()
 
 
@@ -1606,10 +1635,48 @@ QPushButton#mal { background: #4a1f2a; border: 1px solid #ff4d5e; border-radius:
 """
 
 
+CSS_CHAMPION = """
+#cadre { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #121316, stop:1 #24262c); border: 1px solid #4a4a50;
+         border-radius: 10px; }
+QLabel { color: #f6f3ea; background: transparent; }
+QLabel#titre { font-size: 22px; font-weight: 900; color: #ffc21a; letter-spacing: 1px; }
+QLabel#titre2 { font-size: 21px; font-weight: 900; color: #f6f3ea; letter-spacing: 1px; }
+QLabel#desc { color: #a8a49a; font-size: 13px; }
+QLabel#petit { color: #8a867c; font-size: 11px; }
+QFrame#panneau { background: #1a1b1f; border: 1px solid #4a4a50; border-radius: 8px; }
+QLabel#bande { background: #24262c; border-left: 4px solid #ffc21a; border-radius: 4px; padding: 10px 14px; font-size: 14px;
+               color: #f6f3ea; }
+QLabel#recup { background: #2e2810; border: 1px solid #ffc21a; border-radius: 4px; padding: 8px 10px; color: #ffe9a8; }
+QPushButton#choix { background: transparent; border: 2px solid #4a4a50; border-radius: 3px; color: #f6f3ea;
+                    padding: 8px 10px; font-weight: 700; }
+QPushButton#choix:hover { border-color: #ffc21a; }
+QPushButton#choix:checked { background: #ffc21a; border-color: #ffc21a; color: #111111; font-weight: 900; }
+QPushButton#gros { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #ffdb6e, stop:1 #ffc21a); color: #111111;
+                   border: none; border-radius: 3px; font-size: 18px; font-weight: 900; padding: 10px 18px; }
+QPushButton#gros:hover { background: #ffe08a; }
+QPushButton#ctrl { background: #24262c; border: 2px solid #4a4a50; border-radius: 3px; color: #f6f3ea; padding: 8px 14px;
+                   font-weight: 700; }
+QPushButton#ctrl:hover, QPushButton#ctrl:checked { border-color: #ffc21a; }
+QPushButton#mal { background: #3a1416; border: 2px solid #ff4d5e; border-radius: 3px; color: #ffd6da; padding: 8px 14px;
+                  font-weight: 700; }
+QPushButton#x { color: #a8a49a; } QPushButton#x:hover { color: #ffc21a; }
+QScrollArea { background: transparent; border: none; }
+QWidget#fond { background: transparent; }
+QScrollBar:vertical { width: 8px; background: transparent; }
+QScrollBar::handle:vertical { background: #4a4a50; border-radius: 3px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: #ffc21a; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QToolTip { background: #1a1b1f; color: #f6f3ea; border: 1px solid #ffc21a; }
+"""
+
+
 class SportWin(_Fenetre):
     def __init__(self, comp):
         super().__init__(comp, "💪 " + tr("Sport"), 980, 700)
-        self.setStyleSheet(self.styleSheet() + CSS_SPORT)
+        self.CSS_TOTAL = self.styleSheet() + CSS_SPORT + CSS_CHAMPION
+        self.setStyleSheet(self.CSS_TOTAL)
+        self.titre.setText("💪 " + tr("SPORT"))
+        self._marquer()
         self.setMinimumSize(720, 560)
         self.cfg = comp.cfg
         self.coach_nom = self.cfg.get("sport_coach", "viki")
@@ -1634,12 +1701,24 @@ class SportWin(_Fenetre):
         return int(self.cfg.get("sport_xp", 0))
 
     # --- accueil : les zones à travailler, où, coach, niveau, durée, puis la séance proposée
+    def _marquer(self):
+        """Le sport garde son thème Champion : le thème de Viki ne repeint pas ses couleurs."""
+        try:
+            for w in [self] + self.findChildren(QWidget):
+                w.setProperty("sans_theme", True)
+        except Exception:
+            pass
+
     def montrer(self):
+        self.setProperty("theme_fait", None)
+        self.setStyleSheet(self.CSS_TOTAL)
+        self._marquer()
         super().montrer()
         try:                                              # en grand, pour que tout le monde voie
             ecr = (self.screen() or QApplication.primaryScreen()).availableGeometry()
             if self.width() < ecr.width() * 0.8:
                 self.setGeometry(ecr.adjusted(16, 16, -16, -16))
+                self.remplir()                            # la disposition suit la nouvelle taille
         except Exception:
             pass
 
@@ -1670,7 +1749,7 @@ class SportWin(_Fenetre):
         lg.setContentsMargins(0, 0, 0, 0)
         lg.addWidget(gd)
         corps.addWidget(gauche)
-        t = QLabel("1 · " + tr("Que veux-tu travailler ?"))
+        t = QLabel("1 · " + tr("Que veux-tu travailler ?").upper())
         t.setObjectName("titre2")
         G.addWidget(t)
         self.carte = CarteCorps(self, k=min(1.45, (gauche.width() - 40) / 300))
@@ -1679,7 +1758,7 @@ class SportWin(_Fenetre):
         puces.setSpacing(6)
         self.b_zones = {}
         for i, (k, nom) in enumerate(ZONES.items()):
-            b = QPushButton(tr(nom).replace("&", "&&"))
+            b = QPushButton(tr(nom).upper().replace("&", "&&"))
             b.setMinimumHeight(b.fontMetrics().height() + 20)
             b.setObjectName("choix")
             b.setCheckable(True)
@@ -1689,7 +1768,7 @@ class SportWin(_Fenetre):
             puces.addWidget(b, i // 3, i % 3)
             self.b_zones[k] = b
         G.addLayout(puces)
-        t2 = QLabel("2 · " + tr("Comment ?"))
+        t2 = QLabel("2 · " + tr("Comment ?").upper())
         t2.setObjectName("titre2")
         G.addWidget(t2)
         g = QGridLayout()
@@ -1717,7 +1796,7 @@ class SportWin(_Fenetre):
         dv.setSpacing(10)
         haut = QHBoxLayout()
         tt = QVBoxLayout()
-        t3 = QLabel("3 · " + tr("Ta séance"))
+        t3 = QLabel("3 · " + tr("Ta séance").upper())
         t3.setObjectName("titre2")
         tt.addWidget(t3)
         self.l_resume = QLabel()
@@ -1727,16 +1806,16 @@ class SportWin(_Fenetre):
         st = QLabel(f"{tr('Niveau')} {niv} · {len(log)} " + tr("séance(s)"))
         st.setObjectName("petit")
         haut.addWidget(st, 0, Qt.AlignmentFlag.AlignTop)
-        autre = QPushButton("🔀  " + tr("Autre séance"))
+        autre = QPushButton("🔀  " + tr("Autre séance").upper())
         autre.setObjectName("choix")
-        autre.setMinimumHeight(48)
+        autre.setMinimumHeight(52)
         autre.setToolTip(tr("Tire d'autres exercices pour les mêmes zones"))
         autre.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         autre.clicked.connect(self.autre_seance)
         haut.addWidget(autre)
-        go = QPushButton("▶  " + tr("C'est parti !"))
+        go = QPushButton("▶  " + tr("C'est parti !").upper())
         go.setObjectName("gros")
-        go.setMinimumHeight(48)
+        go.setMinimumHeight(52)
         go.setMinimumWidth(220)
         go.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         go.clicked.connect(self.lancer_zones)
@@ -1770,6 +1849,7 @@ class SportWin(_Fenetre):
             self.t0_apercu = time.monotonic()
         self.t_anim.start(40)
         self.maj_apercu()
+        self._marquer()
 
     def _animer_apercu(self):
         if self.scene is not None or not self.isVisible():
@@ -1874,6 +1954,7 @@ class SportWin(_Fenetre):
         rec = zones_recentes(self.cfg.get("sport_log", []))
         cibles = set(ORDRE_TOUT if "tout" in self.zones else self.zones)
         deja = [z for z in rec if z in cibles and z != "cardio"]
+        self._marquer()
         if deja:
             self.l_recup.setText("⏳ " + ", ".join(tr(ZONES[z]) for z in deja) + " : " +
                                  tr("travaillé il y a moins de 48 h. Choisis une autre zone, ou passe en Débutant."))
@@ -1886,7 +1967,7 @@ class SportWin(_Fenetre):
         lab.setObjectName("desc")
         g.addWidget(lab, ligne, 0)
         for i, (k, txt) in enumerate(choix):
-            b = QPushButton(txt)
+            b = QPushButton(txt.upper())
             b.setMinimumHeight(b.fontMetrics().height() + 22)
             b.setObjectName("choix")
             b.setCheckable(True)
@@ -1971,12 +2052,16 @@ class SportWin(_Fenetre):
         bas.addWidget(self.b_mal)
         bas.addWidget(self.b_stop)
         self.zone.addLayout(bas)
+        for b in (self.b_pause, self.b_passer, self.b_musique, self.b_stop):
+            b.setText(b.text().upper())
+        self.b_mal.setText(self.b_mal.text().upper())
         coach = Coach("brasier" if self.coach_nom == "brasier" else "viki")
         if plan is None:
             plan, lieu = plan_seance(prog, self.niveau), PROGRAMMES[prog][2]
         self.scene.demarrer(plan, coach, lieu or self.lieu, chrono=chrono,
                             halteres=self.halteres and (lieu or self.lieu) == "maison")
         self.exos_seance = sorted({x[1] for x in plan if x[0] == "exo"})
+        self._marquer()
         self.debut = time.time()
         if self.b_musique.isChecked():
             self._musique_on()
