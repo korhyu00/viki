@@ -197,10 +197,90 @@ class VueMail(QTextBrowser):
 IMG_WEB_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']?((?:https?:)?//[^"'\s>]+)""", re.I)
 
 
+_VIDES = {"img", "br", "hr", "meta", "link", "base", "input", "col", "area", "source", "wbr", "param", "track"}
+_CACHE_RE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all|max-height\s*:\s*0(px)?\s*(;|$)|"
+                       r"opacity\s*:\s*0(\.0+)?\s*(;|$)|font-size\s*:\s*0(px)?\s*(;|$)", re.I)
+_TAILLE_RE = re.compile(r"(?<![-\w])(min-|max-)?(width|height)\s*:[^;]*;?", re.I)
+
+
 def html_propre(h):
-    h = re.sub(r"(?is)<(script|iframe|object|embed|form)\b.*?</\1>", "", h)
-    h = re.sub(r"(?is)<(meta|link|base)\b[^>]*>", "", h)
-    return h
+    """Prépare un mail HTML pour l'afficheur de Qt, qui ne comprend pas tout :
+    - enlève ce qui est caché (version téléphone, texte d'aperçu…) : sinon il s'affiche quand même ;
+    - enlève les largeurs fixes des tableaux et des cases : sinon une colonne s'écrase et le texte
+      s'écrit lettre par lettre, à la verticale ;
+    - enlève scripts, formulaires, styles globaux et commentaires Outlook."""
+    from html.parser import HTMLParser
+    h = re.sub(r"(?is)<!--\[if.*?<!\[endif\]-->", "", h)
+    h = re.sub(r"(?is)<!--.*?-->", "", h)
+    h = re.sub(r"(?is)<(script|iframe|object|embed|form|style|title|head)\b.*?</\1\s*>", "", h)
+    out = []
+    saute = [0]                                       # profondeur dans un bloc caché (0 = on garde)
+
+    class P(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            vide = tag in _VIDES
+            d = dict((k.lower(), v or "") for k, v in attrs)
+            if saute[0]:
+                if not vide:
+                    saute[0] += 1
+                return
+            if tag in ("meta", "link", "base", "input", "button", "select", "textarea"):
+                return
+            style = d.get("style", "")
+            if _CACHE_RE.search(style) or "hidden" in d or (tag == "img" and d.get("width") in ("1", "0")
+                                                              and d.get("height") in ("1", "0")):
+                if not vide:
+                    saute[0] = 1
+                return
+            garde = []
+            for k, v in attrs:
+                k = k.lower()
+                if k.startswith("on") or k in ("class", "id"):
+                    continue
+                if k in ("width", "height") and tag != "img":
+                    continue                              # pas de largeur fixe sur les tableaux et les cases
+                if k == "style":
+                    v = _TAILLE_RE.sub("", v or "") if tag != "img" else (v or "")
+                    if not v.strip():
+                        continue
+                if k == "width" and tag == "img":
+                    try:
+                        if int(re.sub(r"\D", "", v or "0") or 0) > 900:
+                            continue
+                    except ValueError:
+                        continue
+                garde.append(f'{k}="{(v or "").replace(chr(34), "&quot;")}"' if v is not None else k)
+            out.append(f"<{tag}{(' ' + ' '.join(garde)) if garde else ''}>")
+
+        def handle_startendtag(self, tag, attrs):
+            self.handle_starttag(tag, attrs)
+
+        def handle_endtag(self, tag):
+            if saute[0]:
+                if tag not in _VIDES:
+                    saute[0] -= 1
+                return
+            if tag not in _VIDES:
+                out.append(f"</{tag}>")
+
+        def handle_data(self, data):
+            if not saute[0]:
+                out.append(data.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+        def handle_entityref(self, name):
+            if not saute[0]:
+                out.append(f"&{name};")
+
+        def handle_charref(self, name):
+            if not saute[0]:
+                out.append(f"&#{name};")
+    try:
+        p = P(convert_charrefs=False)
+        p.feed(h)
+        p.close()
+        return "".join(out)
+    except Exception:
+        return re.sub(r"(?is)<(meta|link|base)\b[^>]*>", "", h)
 
 
 def telecharger_images(urls, maxi=40, octets=4_000_000):
@@ -406,6 +486,12 @@ class MailWindow(QWidget):
                 b.setObjectName(nom)
             b.clicked.connect(fn)
             rang.addWidget(b)
+        self.b_txt = QPushButton("📄 " + tr("Texte seul"))
+        self.b_txt.setCheckable(True)
+        self.b_txt.setChecked(bool(self.comp.cfg.get("mail_texte_seul")))
+        self.b_txt.setToolTip(tr("Afficher le mail en texte simple, sans la mise en page (si un mail s'affiche mal)"))
+        self.b_txt.toggled.connect(self._texte_seul)
+        rang.addWidget(self.b_txt)
         pv.addLayout(rang)
         corps.addWidget(pan, 13)
         v.addLayout(corps, 1)
@@ -616,11 +702,24 @@ class MailWindow(QWidget):
 
     # ---------- 🖼️ le mail en vrai, avec ses images
     def _mode_texte(self):
+        from PyQt6.QtGui import QTextOption
+        self.view.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.view.html_mode = False
         self.view.setStyleSheet("")
 
+    def _texte_seul(self, on):
+        self.comp.cfg["mail_texte_seul"] = bool(on)
+        try:
+            self.comp.save_cfg()
+        except Exception:
+            pass
+        if 0 <= self.cur_i < len(self.items):
+            self.choisir(self.cur_i)
+
     def _afficher_complet(self, uid):
         from PyQt6.QtGui import QImage
+        if self.b_txt.isChecked():                   # 📄 texte seul : on garde l'affichage simple
+            return
         r = self.complets.get(uid) or {}
         h = r.get("html") or ""
         cid = {}
@@ -642,6 +741,7 @@ class MailWindow(QWidget):
                 cle = f"piece{k}"
                 self.view.cid[cle] = img
                 h += f"<p style='margin-top:14px'><img src='cid:{cle}'><br><small>📎 {html.escape(n)}</small></p>"
+        h = html_propre(h)                           # sans le caché ni les pixels espions
         web = IMG_WEB_RE.findall(h)
         manquent = [u for u in web if (u if not u.startswith("//") else "https:" + u) not in self.view.web]
         if manquent and not r.get("web_img"):
@@ -650,10 +750,12 @@ class MailWindow(QWidget):
         else:
             self.barre_img.hide()
         # sur une feuille claire : les mails HTML sont dessinés pour un fond blanc
+        from PyQt6.QtGui import QTextOption
+        self.view.setWordWrapMode(QTextOption.WrapMode.WordWrap)
         self.view.html_mode = True
         self.view.setStyleSheet("QTextBrowser { background:#fefefe; color:#202020; border-radius:10px; padding:6px; }")
         self.view.document().clear()
-        self.view.setHtml(html_propre(h))
+        self.view.setHtml(h)
 
     def _images_web(self):
         m = self.cur()
@@ -661,7 +763,7 @@ class MailWindow(QWidget):
             return
         uid = m.get("uid")
         r = self.complets.get(uid) or {}
-        urls = IMG_WEB_RE.findall(r.get("html") or "")
+        urls = IMG_WEB_RE.findall(html_propre(r.get("html") or ""))
         if not urls:
             return
         self.b_img.setEnabled(False)
