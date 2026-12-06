@@ -241,6 +241,14 @@ def recent_books(n=12):
 
 
 # ------------------------------------------------------------------ fenêtre de lecture
+def _emettre(signal, valeur):
+    """Envoie le résultat d'un fil à la fenêtre, sauf si elle a été fermée entre-temps."""
+    try:
+        signal.emit(valeur)
+    except RuntimeError:
+        pass
+
+
 def make_window(comp):
     from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject
     from PyQt6.QtGui import QColor, QTextCursor, QTextCharFormat, QFont
@@ -430,7 +438,7 @@ def make_window(comp):
                     return path, load_book(path), autoplay
                 except Exception as e:
                     return path, e, autoplay
-            threading.Thread(target=lambda: self.bridge.loaded.emit(work()), daemon=True).start()
+            threading.Thread(target=lambda: _emettre(self.bridge.loaded, work()), daemon=True).start()
 
         def _loaded(self, res):
             path, book, autoplay = res
@@ -678,7 +686,7 @@ def make_window(comp):
                     return path, M.extract_pages(path, work)
                 except Exception as e:
                     return path, e
-            threading.Thread(target=lambda: self.bridge.manga_pret.emit(travail()), daemon=True).start()
+            threading.Thread(target=lambda: _emettre(self.bridge.manga_pret, travail()), daemon=True).start()
 
         def _manga_pret(self, res):
             path, pages = res
