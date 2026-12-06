@@ -2921,7 +2921,7 @@ class RondsBar(QWidget):
         elif rid == "forme":                            # même menu flottant que les autres ronds
             m.addAction("🌅  Ma routine", lambda: c.open_routine())
             m.addAction("💧  Pauses santé (eau, yeux, étirements)", c.open_sante)
-            m.addAction("🗓️  Ma semaine", c.open_planning)
+            m.addAction("🗓️  Mon mois", c.open_planning)
             m.addAction("💪  Sport (maison et salle)", c.open_muscu)
         elif rid == "jouer":
             em = m.addMenu("😊  Émotes")
@@ -9281,7 +9281,7 @@ class Companion(QWidget):
         m = QMenu()
         m.addAction("🌅  Ma routine", lambda: self.open_routine())
         m.addAction("💧  Pauses santé (eau, yeux, étirements)", self.open_sante)
-        m.addAction("🗓️  Ma semaine", self.open_planning)
+        m.addAction("🗓️  Mon mois", self.open_planning)
         m.addAction("💪  Sport (maison et salle)", self.open_muscu)
         self._menu_forme_ref = m
         rb = self.__dict__.get("ronds_bar")

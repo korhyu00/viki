@@ -39,6 +39,28 @@ QLabel#chip { color: white; border-radius: 6px; padding: 2px 6px; font-size: 11p
 QPlainTextEdit#note { background: transparent; color: #ece9f2; border: none; font-size: 12px; }
 QPushButton#nav { background: #2a2731; color: #ece9f2; border: 1px solid #3a3644; border-radius: 8px; padding: 3px 10px; }
 """
+# 🌸 le calendrier du mois, aux couleurs de Viki
+CSS_VIKI = """
+#cadre { background: #fff7fb; border: 1px solid #f1dfe8; border-radius: 18px; }
+QLabel { color: #3d2733; background: transparent; }
+#titre { font-size: 17px; font-weight: 700; color: #b0336a; }
+QLabel#petit { color: #8d7482; font-size: 11px; }
+QLabel#jsem { color: #b0336a; font-size: 11px; font-weight: 700; }
+QLabel#num { color: #3d2733; font-size: 13px; font-weight: 700; }
+QLabel#numhors { color: #c8b2bf; font-size: 13px; }
+QLabel#numauj { color: white; background: #d6457f; border-radius: 10px; font-size: 12px; font-weight: 700;
+                padding: 1px 6px; }
+QPushButton#btn, QPushButton#nav { background: #ffffff; color: #3d2733; border: 1px solid #ecd3df; border-radius: 9px;
+                                   padding: 4px 12px; font-size: 12px; }
+QPushButton#btn:hover, QPushButton#nav:hover { background: #fde7ef; }
+QPushButton#x { background: transparent; color: #b08aa0; border: none; font-size: 15px; padding: 0 4px; }
+QLineEdit { background: #ffffff; color: #3d2733; border: 1px solid #ecd3df; border-radius: 9px; padding: 5px 8px; }
+QPlainTextEdit#note { background: transparent; color: #3d2733; border: none; font-size: 11px; }
+QMenu { background: #ffffff; color: #3d2733; border: 1px solid #ecd3df; }
+QMenu::item:selected { background: #fde7ef; }
+"""
+MOIS_NOMS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+             "novembre", "décembre"]
 # 🎨 les couleurs qu'on peut donner à un jour (bande en haut + fond teinté)
 COULEURS_JOUR = [("Rose", "#D4537E"), ("Violet", "#7F77DD"), ("Bleu", "#378ADD"), ("Vert", "#1D9E75"),
                  ("Jaune", "#EF9F27"), ("Orange", "#D85A30"), ("Rouge", "#E24B4A"), ("Gris", "#888780")]
@@ -467,14 +489,16 @@ def lire_ajout(texte):
 
 class PlanningWin(_Fenetre):
     def __init__(self, comp):
-        super().__init__(comp, "🗓️ " + tr("Ma semaine"), 900, 500)
-        self.setMinimumSize(620, 380)
-        self.decal = 0                                # 0 = cette semaine, -1 = la précédente, +1 = la suivante
+        super().__init__(comp, "🗓️ " + tr("Mon mois"), 980, 700)
+        self.setMinimumSize(700, 520)
+        self.setProperty("sans_theme", True)
+        self.setStyleSheet(CSS_FORME + CSS_VIKI)
+        self.decal = 0                                # 0 = ce mois-ci, -1 = le précédent, +1 = le suivant
         self._sauve = QTimer(self, singleShot=True, interval=800, timeout=self.comp.save_cfg)
         for txt, d in (("◀", -1), ("•", 0), ("▶", 1)):
             b = QPushButton(txt)
             b.setObjectName("nav")
-            b.setToolTip({-1: tr("Semaine précédente"), 0: tr("Cette semaine"), 1: tr("Semaine suivante")}[d])
+            b.setToolTip({-1: tr("Mois précédent"), 0: tr("Ce mois-ci"), 1: tr("Mois suivant")}[d])
             b.clicked.connect(lambda _c=False, d=d: self._semaine(d))
             self.extra_top.addWidget(b)
         self.grille = QGridLayout()
@@ -554,68 +578,81 @@ class PlanningWin(_Fenetre):
         self.remplir()
 
     def remplir(self):
+        """🌸 Le mois entier : on écrit dans chaque jour, on le colore, les activités prévues en pastilles."""
         _vider(self.grille)
         auj = datetime.date.today()
-        lundi = auj - datetime.timedelta(days=auj.weekday()) + datetime.timedelta(weeks=self.decal)
-        fin = lundi + datetime.timedelta(days=6)
-        self.titre.setText("🗓️ " + tr("Ma semaine") + (f"  ·  {lundi.day}/{lundi.month:02d} – {fin.day}/{fin.month:02d}"
-                                                       if self.decal else ""))
-        for j in range(7):
-            d = lundi + datetime.timedelta(days=j)
+        m0 = auj.month - 1 + self.decal
+        an, mois = auj.year + m0 // 12, m0 % 12 + 1
+        premier = datetime.date(an, mois, 1)
+        debut = premier - datetime.timedelta(days=premier.weekday())
+        nb_sem = ((premier.weekday() + (datetime.date(an + (mois == 12), mois % 12 + 1, 1) - premier).days) + 6) // 7
+        self.titre.setText("🗓️ " + tr(MOIS_NOMS[mois - 1]).capitalize() + f" {an}")
+        for j in range(7):                            # les jours de la semaine, en haut
+            t = QLabel(tr(JOURS[j]).capitalize()[:3])
+            t.setObjectName("jsem")
+            t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.grille.addWidget(t, 0, j)
+        self.grille.setRowStretch(0, 0)
+        for k in range(nb_sem * 7):
+            d = debut + datetime.timedelta(days=k)
             iso = d.isoformat()
+            dans = d.month == mois
             coul = self._couleurs().get(iso, "")
             col = QFrame()
-            col.setObjectName("jourC")
+            col.setProperty("sans_theme", True)
+            col.setObjectName("jourM")
             fond = QColor(coul) if coul else None
-            teinte = (f"rgba({fond.red()},{fond.green()},{fond.blue()},38)" if fond else "#26232d")
-            bord = ("2px solid #378ADD" if d == auj else "1px solid #3a3644")
-            col.setStyleSheet(f"QFrame#jourC {{ background: {teinte}; border: {bord}; border-radius: 10px; }}")
+            teinte = (f"rgba({fond.red()},{fond.green()},{fond.blue()},{55 if dans else 25})" if fond
+                      else ("#ffffff" if dans else "#fbf1f6"))
+            bord = "2px solid #d6457f" if d == auj else "1px solid #f1dfe8"
+            col.setStyleSheet(f"QFrame#jourM {{ background: {teinte}; border: {bord}; border-radius: 10px; }}")
             col.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             col.customContextMenuRequested.connect(lambda p, iso=iso, c=col: self._menu_couleur(iso, c.mapToGlobal(p)))
             v = QVBoxLayout(col)
-            v.setContentsMargins(0, 0, 0, 6)
-            v.setSpacing(4)
-            bande = QFrame()                          # 🎨 la bande de couleur, en haut de la carte
-            bande.setProperty("sans_theme", bool(coul))  # (sa couleur à elle, pas celle du thème)
-            bande.setFixedHeight(6)
-            bande.setStyleSheet(f"background: {coul or '#3a3644'}; border: none; border-top-left-radius: 9px; "
-                                "border-top-right-radius: 9px;")
-            v.addWidget(bande)
+            v.setContentsMargins(5, 3, 4, 3)
+            v.setSpacing(2)
             h = QHBoxLayout()
-            h.setContentsMargins(8, 2, 6, 0)
-            t = QLabel(f"{tr(JOURS[j]).capitalize()[:3]} {d.day}" + ("  · " + tr("aujourd'hui") if d == auj else ""))
-            t.setObjectName("petit" if d != auj else "serie")
-            t.setWordWrap(True)
-            h.addWidget(t, 1)
+            n = QLabel(str(d.day))
+            n.setObjectName("numauj" if d == auj else "num" if dans else "numhors")
+            h.addWidget(n)
+            h.addStretch(1)
             pc = QPushButton("●")
+            pc.setProperty("sans_theme", True)
             pc.setObjectName("x")
-            pc.setFixedWidth(22)
+            pc.setFixedWidth(18)
             pc.setToolTip(tr("Couleur du jour"))
-            pc.setProperty("sans_theme", bool(coul))
-            pc.setStyleSheet(f"color: {coul or '#6f6a80'}; font-size: 14px;")
+            pc.setStyleSheet(f"color: {coul or '#e3cbd8'}; font-size: 12px;")
             pc.clicked.connect(lambda _c=False, iso=iso, b=pc: self._menu_couleur(
                 iso, b.mapToGlobal(b.rect().bottomLeft())))
             h.addWidget(pc)
             v.addLayout(h)
-            inner = QVBoxLayout()
-            inner.setContentsMargins(6, 0, 6, 0)
-            inner.setSpacing(4)
-            v.addLayout(inner)
-            for e in du_jour(self.comp.cfg, d):
-                c = QPushButton((e["heure"] + " " if e.get("heure") else "") + e["txt"] + (" 🔁" if e.get("chaque") else ""))
-                c.setStyleSheet(f"QPushButton {{ background: {e.get('couleur', '#0a84ff')}; color: white; border: none; "
-                                f"border-radius: 6px; padding: 3px 5px; font-size: 11px; text-align: left; }}")
+            evs = du_jour(self.comp.cfg, d) if dans else []
+            for e in evs[:2]:
+                c = QPushButton((e["heure"] + " " if e.get("heure") else "") + e["txt"])
+                c.setProperty("sans_theme", True)
+                c.setStyleSheet(f"QPushButton {{ background: {e.get('couleur', '#d6457f')}; color: white; border: none; "
+                                f"border-radius: 5px; padding: 1px 4px; font-size: 10px; text-align: left; }}")
                 c.setToolTip(tr("Clic : retirer"))
                 c.clicked.connect(lambda _c=False, e=e: self._retirer(e))
-                inner.addWidget(c)
+                v.addWidget(c)
+            if len(evs) > 2:
+                plus = QLabel(f"+{len(evs) - 2}")
+                plus.setObjectName("petit")
+                v.addWidget(plus)
             ed = QPlainTextEdit()                     # ✏️ on écrit directement dans le jour
             ed.setObjectName("note")
-            ed.setPlaceholderText(tr("écrire…"))
+            ed.setPlaceholderText("…" if dans else "")
             ed.setPlainText(self._notes().get(iso, ""))
+            ed.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             ed.textChanged.connect(lambda iso=iso, ed=ed: self._ecrit(iso, ed))
-            inner.addWidget(ed, 1)
-            self.grille.addWidget(col, 0, j)
-            self.grille.setColumnStretch(j, 1)
+            v.addWidget(ed, 1)
+            self.grille.addWidget(col, 1 + k // 7, k % 7)
+        for r in range(1, nb_sem + 1):
+            self.grille.setRowStretch(r, 1)
+        for c in range(7):
+            self.grille.setColumnStretch(c, 1)
+        for w in [self] + self.findChildren(QWidget):   # ses couleurs à elle, pas celles du thème
+            w.setProperty("sans_theme", True)
 
 
 # ================================================================== 4. muscu à la maison (sans matériel)

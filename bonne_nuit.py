@@ -1,5 +1,5 @@
-"""🌙 Le mode bonne nuit : à l'heure que tu choisis, Viki baisse sa lumière, met une petite musique douce
-(si la musique est allumée) et te souhaite bonne nuit. Le matin, elle retrouve sa lumière.
+"""🌙 Le mode bonne nuit : à l'heure que tu choisis, Viki baisse sa lumière et te souhaite bonne nuit
+(sans musique). Le matin, elle retrouve sa lumière.
 Une fois par soir seulement, et jamais pendant un jeu en plein écran ou une séance de concentration."""
 import datetime
 import random
@@ -67,7 +67,7 @@ def verifier(comp):
 
 
 def coucher(comp):
-    """Viki baisse sa lumière, met une musique douce et dit bonne nuit."""
+    """Viki baisse sa lumière et dit bonne nuit (sans musique)."""
     comp._bn_nuit = True
     try:
         if not comp.cfg.get("ghost"):
@@ -79,15 +79,6 @@ def coucher(comp):
              " " + tr("(Dis « raconte une histoire » si tu veux une histoire du soir.)"))
     try:
         comp._spawn_emoji("🌙", 3)
-    except Exception:
-        pass
-    try:
-        if comp.cfg.get("musique_detente", True) and not (hasattr(comp, "is_muted") and comp.is_muted()):
-            import detente
-            m = detente.MusiqueJardin(comp, "nuit")
-            comp._bn_musique = m
-            m.jouer()
-            QTimer.singleShot(6 * 60_000, m.arreter)             # six minutes de douceur, puis le silence
     except Exception:
         pass
 
@@ -109,8 +100,7 @@ def dialogue(comp):
     d = QDialog()
     d.setWindowTitle("🌙 " + tr("Mode bonne nuit"))
     v = QVBoxLayout(d)
-    lab = QLabel(tr("À cette heure-là, je baisse ma lumière, je mets une musique douce et je te souhaite bonne nuit. "
-                    "Le matin, je me rallume."))
+    lab = QLabel(tr("À cette heure-là, je baisse ma lumière et je te souhaite bonne nuit. Le matin, je me rallume."))
     lab.setWordWrap(True)
     v.addWidget(lab)
     cb = QCheckBox(tr("Activer le mode bonne nuit"))

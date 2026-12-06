@@ -685,7 +685,7 @@ class Aujourdhui(Deplacable, QWidget):
             tuiles.append(Tuile("🗓️ " + tr("Au programme"),
                                 texte=(" · ".join((e.get("heure", "") + " " + e["txt"]).strip() for e in evs[:4])
                                        if evs else tr("Rien de prévu. Dis « ajoute sport jeudi »…")),
-                                petit=tr("Clique : ma semaine"), action=lambda: (self.hide(), c.open_planning()),
+                                petit=tr("Clique : mon mois"), action=lambda: (self.hide(), c.open_planning()),
                                 large=True))
         tuiles.append(self._tuile_sortir(c))               # 🌤️ envie de sortir ?
         tuiles.append(Tuile("📰 " + tr("L'actu"), texte=tr("Les gros titres du jour, en images."),
