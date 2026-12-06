@@ -18,7 +18,7 @@ from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF
 from PyQt6.QtGui import (QColor, QPainter, QPen, QFont, QCursor, QPainterPath, QLinearGradient, QBrush,
                          QFontMetricsF)
 from PyQt6.QtWidgets import (QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QSizePolicy, QScrollArea,
-                             QFrame)
+                             QFrame, QApplication)
 
 from actu_fenetre import tr
 from forme import _Fenetre, _vider
@@ -96,7 +96,7 @@ EXOS = {
                                          "Épaules basses, loin des oreilles."]),
     "fente_cote": dict(nom="Fentes latérales", materiel="", a=dict(POITRINE, saut=0, hanches=0, ecart=150),
                        b=dict(POITRINE, saut=70, hanches=-110, ecart=150), tempo=(1.6, 0.4, 1.4, 0.4), alterne=True,
-                       conseils=["Le genou plié reste au-dessus du pied.", "L'autre jambe reste tendue, pied à plat.",
+                       conseils=["Le genou plié reste au-dessus du pied, les deux pieds pointent devant.", "L'autre jambe reste tendue, pied à plat.",
                                  "Pousse sur le talon pour revenir au centre."]),
     "etirement": dict(nom="Étirement des côtés", materiel="", a=dict(bg=165, cg=8, bd=-165, cd=-8, corps=0, ecart=40),
                       b=dict(bg=165, cg=8, bd=-165, cd=-8, corps=-12, ecart=40), tempo=(2.5, 1.5, 2.5, 0.5), alterne=True,
@@ -125,7 +125,7 @@ EXOS["curl_bouteilles"] = dict(EXOS["curl"], nom="Curl (bouteilles d'eau)", mate
 _P = dict(vue="profil", materiel="", a={}, b={})
 EXOS.update({
     "squat": dict(_P, nom="Squat", tempo=(2.0, 0.4, 2.0, 0.6),
-                  conseils=["Hanches en arrière, comme pour t'asseoir.", "Genoux au-dessus des pieds, talons au sol.",
+                  conseils=["Hanches en arrière, comme pour t'asseoir.", "Genoux dans l'axe des pieds (ils ne rentrent pas), talons au sol.",
                             "Dos droit, descends seulement tant que c'est confortable."]),
     "fente": dict(_P, nom="Fente avant", tempo=(2.0, 0.4, 2.0, 0.6), cotes=True,
                   conseils=["On descend droit, le buste reste vertical.", "Le genou avant reste au-dessus du pied.",
@@ -134,7 +134,7 @@ EXOS.update({
                  conseils=["Pieds à plat, écartés comme les hanches.", "Serre les fessiers en montant.",
                            "Monte jusqu'à la ligne épaules-genoux, pas plus : ne cambre pas."]),
     "rdl": dict(_P, nom="Soulevé de terre roumain", tempo=(2.0, 0.4, 2.0, 0.6),
-                conseils=["Les hanches partent en arrière, genoux un peu fléchis.", "Dos plat du début à la fin.",
+                conseils=["Les hanches partent en arrière, genoux un peu fléchis, menton rentré.", "Dos plat : arrête-toi quand tu sens l'arrière des cuisses tirer.",
                           "Les poids glissent le long des jambes. Prends léger pour apprendre."]),
     "pompe_inclinee": dict(_P, nom="Pompes inclinées (chaise)", tempo=(2.0, 0.3, 1.6, 0.5),
                            conseils=["La chaise est calée contre un mur, elle ne doit pas bouger.",
@@ -160,13 +160,14 @@ EXOS.update({
 })
 EXOS.update({
     "crunch_inverse": dict(_P, nom="Crunch inversé", tempo=(1.6, 0.4, 2.0, 0.4),
-                           conseils=["Le bas du dos reste collé au sol.", "On décolle juste un peu le bassin, sans élan.",
+                           conseils=["Seuls le bassin et le bas du dos décollent, le milieu du dos reste au sol.", "On décolle juste un peu le bassin, sans élan.",
                                      "Les pieds ne retouchent pas le sol entre deux répétitions."]),
     "crunch_croise": dict(_P, nom="Crunch croisé", tempo=(1.4, 0.4, 1.6, 0.4), cotes=True,
-                          conseils=["Mains aux tempes : on ne tire jamais sur la nuque.", "Le genou vient vers le coude opposé.",
-                                    "Souffle en montant, le buste se lève à peine."]),
+                          conseils=["Mains légères derrière les oreilles, coudes ouverts : on ne tire jamais sur la nuque.",
+                                    "Le genou vient vers le coude opposé, la rotation vient du buste.",
+                                    "Le bas du dos reste appuyé au sol, souffle en montant."]),
     "mountain": dict(_P, nom="Mountain climber", tempo=(0.45, 0.0, 0.45, 0.0), duree=True,
-                     conseils=["Mains bien à plat, bras tendus sous les épaules.", "Les hanches ne se balancent pas.",
+                     conseils=["Mains bien à plat, bras tendus sous les épaules.", "Les hanches restent basses, jamais plus hautes que les épaules.",
                                "Trop intense ? Ralentis, un genou après l'autre."]),
     "planche_cote": dict(_P, nom="Gainage latéral", tempo=(2.0, 0.0, 2.0, 0.0), duree=True, cotes=True,
                          conseils=["Le coude sous l'épaule, le corps bien aligné.", "Les hanches ne tombent pas.",
@@ -175,13 +176,14 @@ EXOS.update({
                        conseils=["Les bras restent dans le prolongement du buste.", "Le regard reste droit devant.",
                                  "Descends seulement tant que les talons restent au sol."]),
     "hip_thrust": dict(_P, nom="Hip thrust (dos sur le canapé)", tempo=(1.6, 1.0, 2.0, 0.6),
-                       conseils=["Le haut du dos sur le bord du canapé ou d'un banc stable.", "Monte jusqu'à l'horizontale, pas plus.",
-                                 "Serre les fessiers en haut, le menton rentré."]),
+                       conseils=["Le bas des omoplates sur le bord d'un canapé ou d'un banc calé contre un mur.",
+                                 "Côtes basses : monte jusqu'à l'horizontale, pas plus, sans cambrer.",
+                                 "Pieds largeur de hanches, tibias verticaux en haut, menton rentré."]),
     "couche_sol": dict(_P, nom="Développé au sol (haltères)", tempo=(2.0, 0.3, 1.6, 0.6),
-                       conseils=["Allongé, genoux pliés, pieds au sol.", "Les coudes touchent doucement le sol en bas.",
+                       conseils=["Allongé, genoux pliés, coudes à 45° du corps.", "Les coudes touchent doucement le sol en bas.",
                                  "Pousse vers le plafond sans verrouiller les coudes."]),
     "fente_sautee": dict(_P, nom="Fentes sautées", tempo=(0.8, 0.0, 0.8, 0.0), duree=True,
-                         conseils=["L'équilibre d'abord, la profondeur ensuite.", "Atterris en douceur, genoux souples.",
+                         conseils=["L'équilibre d'abord, la profondeur ensuite. Déconseillé si tu as mal aux genoux.", "Atterris en douceur, genoux souples.",
                                    "Trop intense ? Fais des fentes alternées sans sauter."]),
     "burpee": dict(_P, nom="Burpee", tempo=(1.5, 0.0, 1.5, 0.0), duree=True,
                    conseils=["Marque une petite pause en planche, le dos droit.", "Respire au rythme du mouvement.",
@@ -1144,7 +1146,10 @@ class Scene(QWidget):
         if brasier and self.a_aura > 0.02:
             p.fillRect(QRectF(0, 0, W0, H0), QColor(40, 70, 180, int(60 * self.a_aura)))
             aura(p, t, W0 / 2, 690, 120, self.a_aura)
-        self.coach.dessiner(p, self._now(), W0 / 2, 692, 580, lieu=self.lieu)
+        repos = bool(e) and e[0] == "repos" and not self.fini and self.compte <= 0
+        self.coach.dessiner(p, self._now(), W0 * 0.3 if repos else W0 / 2, 692, 580, lieu=self.lieu)
+        if repos:
+            self._carte_suivante(p)
         # --- le haut : nom de l'exercice
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(10, 8, 20, 185))
@@ -1265,6 +1270,76 @@ class Scene(QWidget):
             p.fillRect(QRectF(0, 0, W0, H0), QColor(10, 8, 20, 150))
             texte(p, tr("PAUSE"), W0 / 2, H0 / 2 + 30, 110, align="c")
 
+    def _carte_suivante(self, p):
+        """Pendant le repos : l'exercice qui arrive, en boucle, avec sa dose, ses muscles et son conseil."""
+        j = next((k for k in range(self.i + 1, len(self.plan)) if self.plan[k][0] != "repos"), None)
+        if j is None:
+            return
+        typ, exo, n = self.plan[j]
+        E = EXOS[exo]
+        r = QRectF(W0 - 560, 226, 530, 424)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 90))
+        p.drawRoundedRect(r.translated(4, 6), 24, 24)
+        p.setBrush(QColor("#f4f6f5"))
+        p.drawRoundedRect(r, 24, 24)
+        blocs, k, serie, total = [], 0, 1, 1
+        for jj, x in enumerate(self.plan):
+            if x[0] == "exo" and (not blocs or blocs[-1] != x[1]):
+                blocs.append(x[1])
+            if jj == j:
+                k = len(blocs)
+        for y in reversed(self.plan[:j]):
+            if y[0] == "exo":
+                if y[1] != exo:
+                    break
+                serie += 1
+        total = serie
+        for y in self.plan[j + 1:]:
+            if y[0] == "exo":
+                if y[1] != exo:
+                    break
+                total += 1
+        haut = tr("ENSUITE")
+        if typ == "exo":
+            haut += " · " + tr("exercice") + f" {k}/{len(blocs)}"
+            if total > 1:
+                haut += " · " + tr("série") + f" {serie}/{total}"
+        elif typ == "calme":
+            haut += " · " + tr("retour au calme")
+        texte(p, haut, r.left() + 22, r.top() + 38, 20, col="#0b3fb8", contour=None)
+        vr = QRectF(r.left() + 18, r.top() + 54, r.width() - 36, 232)
+        path = QPainterPath()
+        path.addRoundedRect(vr, 14, 14)
+        p.save()
+        p.setClipPath(path)
+        if not hasattr(self, "_co_suivant"):
+            self._co_suivant = {}
+        co = None
+        if E.get("vue") != "profil":
+            co = self._co_suivant.get(exo) or Coach(self.coach.dessin)
+            self._co_suivant[exo] = co
+        try:
+            dessiner_vignette(p, vr, exo, self.coach.dessin, self.lieu, self.horloge, self.coach.halteres, co=co)
+        except Exception:
+            pass
+        p.restore()
+        nom = tr(E["nom"])
+        texte(p, nom, r.left() + 22, vr.bottom() + 42, 32 if len(nom) < 24 else 24, col="#14181c", contour=None)
+        if E.get("duree") or (self.chrono and typ == "exo"):
+            dose = f"{n} " + tr("secondes")
+        elif E.get("cotes") or E.get("alterne"):
+            dose = f"{n // 2} " + tr("par côté")
+        else:
+            dose = f"{n} " + tr("répétitions")
+        if E.get("cotes"):
+            dose += " · " + tr("le coach change de côté à la moitié")
+        texte(p, dose, r.left() + 22, vr.bottom() + 74, 18, col="#0b3fb8", contour=None)
+        texte(p, "💪 " + tr(MUSCLES.get(exo, "")), r.left() + 22, vr.bottom() + 102, 15, col="#5a6470", contour=None,
+              gras=False)
+        texte(p, "✓ " + tr(E["conseils"][0]), r.left() + 22, vr.bottom() + 128, 15 if len(tr(E["conseils"][0])) < 58 else 12,
+              col="#2a6a3a", contour=None, gras=False)
+
     def _anneau(self, p, cx, cy, r, frac, col, txt, sous):
         p.setPen(QPen(QColor(255, 255, 255, 40), 14))
         p.setBrush(QColor(10, 8, 20, 185))
@@ -1315,6 +1390,48 @@ def niveau_xp(xp):
     return niv, xp, besoin
 
 
+# ================================================================== la vignette d'un exercice (aperçu animé)
+_COACHS_VIGNETTE = {}
+
+
+def dessiner_vignette(p, r, exo, coach="viki", lieu="maison", t=0.0, halteres=False, fond=True, co=None):
+    """Le coach qui fait l'exercice, en petit, dans le rectangle r (pour l'aperçu de la séance et le repos)."""
+    E = EXOS[exo]
+    p.save()
+    p.setClipRect(r)
+    if fond:
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0, QColor("#e9eef6" if lieu == "maison" else "#2a2f3e"))
+        g.setColorAt(1, QColor("#d6dfec" if lieu == "maison" else "#1c2030"))
+        p.fillRect(r, g)
+        p.fillRect(QRectF(r.left(), r.bottom() - r.height() * 0.16, r.width(), r.height() * 0.16),
+                   QColor("#c9a77a" if lieu == "maison" else "#3a3e4c"))
+    sol = r.bottom() - r.height() * 0.1
+    if E.get("vue") == "profil":
+        import sport_profil as SPR
+        per = periode(exo)
+        if exo in ("planche", "planche_cote"):
+            x = 0.5 + 0.5 * math.sin(t * 1.5)
+        elif E.get("duree"):
+            x = (t % per) / per
+        else:
+            x, _n = _tempo(t, *E["tempo"])
+        couche = exo in ("pont", "planche", "pompe", "pompe_genoux", "couche", "rowing", "pompe_inclinee", "crunch_inverse",
+                         "crunch_croise", "mountain", "planche_cote", "hip_thrust", "couche_sol")
+        k = r.height() * (0.82 if couche else 0.78) / (700 if couche else 1050)
+        k = min(k, r.width() * 0.8 / 1000)
+        SPR.dessiner_exo(p, coach, exo, x, r.center().x() + (20 if couche else 0), sol, k, lieu, False,
+                         effort=0.3 if exo in ("planche", "planche_cote") else None, halteres=halteres)
+    else:
+        if co is None:
+            co = _COACHS_VIGNETTE.get(coach)
+            if co is None:
+                co = _COACHS_VIGNETTE[coach] = Coach(coach)
+        co.exo, co.t_exo, co.halteres = exo, t, halteres
+        co.dessiner(p, 100.0 + t, r.center().x(), sol + r.height() * 0.02, r.height() * 0.95, lieu=lieu)
+    p.restore()
+
+
 # ================================================================== la carte du corps (clic sur les zones)
 class CarteCorps(QWidget):
     """Deux silhouettes (de face, de dos) : un clic sur une zone la sélectionne ou la retire."""
@@ -1329,10 +1446,11 @@ class CarteCorps(QWidget):
         except Exception:
             return QColor(hexc)
 
-    def __init__(self, fen):
+    def __init__(self, fen, k=1.0):
         super().__init__()
         self.fen = fen
-        self.setFixedSize(300, 330)
+        self.k = k
+        self.setFixedSize(int(300 * k), int(330 * k))
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setMouseTracking(True)
         self.survol = None
@@ -1369,6 +1487,7 @@ class CarteCorps(QWidget):
         return out
 
     def zone_en(self, pos):
+        pos = QPointF(pos.x() / self.k, pos.y() / self.k)
         for k, path in reversed(self._zones()):
             if path.contains(QPointF(pos)):
                 return k
@@ -1396,6 +1515,7 @@ class CarteCorps(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(self.c("#26232d"))
         p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 16, 16)
+        p.scale(self.k, self.k)
         sel = set(self.fen.zones)
         if "tout" in sel:
             sel = set(ZONES)
@@ -1420,6 +1540,54 @@ class CarteCorps(QWidget):
         p.end()
 
 
+# ================================================================== la carte d'un exercice dans l'aperçu
+class CarteExo(QWidget):
+    """Une carte de la séance proposée : le coach fait l'exercice en boucle, avec la dose, les muscles et le conseil."""
+
+    def __init__(self, fen, num, exo, dose, coach, lieu, halteres=False):
+        super().__init__()
+        self.fen, self.num, self.exo, self.dose = fen, num, exo, dose
+        self.coach, self.lieu, self.halteres = coach, lieu, halteres
+        self.co = Coach(coach) if EXOS[exo].get("vue") != "profil" else None
+        self.setMinimumSize(250, 330)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(410)
+        self.decal = random.random() * 3
+
+    def paintEvent(self, _e):
+        c = CarteCorps.c
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        p.setPen(QPen(c("#3a3644"), 1.5))
+        p.setBrush(c("#2a2731"))
+        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 16, 16)
+        vr = QRectF(10, 10, w - 20, h * 0.64)
+        path = QPainterPath()
+        path.addRoundedRect(vr, 12, 12)
+        p.save()
+        p.setClipPath(path)
+        t = getattr(self.fen, "t_apercu", 0.0) + self.decal
+        try:
+            dessiner_vignette(p, vr, self.exo, self.coach, self.lieu, t, self.halteres, co=self.co)
+        except Exception:
+            pass
+        p.restore()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c("#ff5fa8"))
+        p.drawEllipse(QPointF(vr.left() + 24, vr.top() + 24), 16, 16)
+        texte(p, str(self.num), vr.left() + 24, vr.top() + 31, 18, col="#ffffff", contour=None, align="c")
+        y = vr.bottom() + 30
+        nom = tr(EXOS[self.exo]["nom"])
+        texte(p, nom, 16, y, 19 if len(nom) < 26 else 15, col=c("#ece9f2").name(), contour=None)
+        texte(p, self.dose, 16, y + 27, 16, col=c("#ff5fa8").name(), contour=None)
+        texte(p, "💪 " + tr(MUSCLES.get(self.exo, "")), 16, y + 52, 13, col=c("#9b96a8").name(), contour=None, gras=False)
+        cons = QFontMetricsF(_police(13, False)).elidedText("✓ " + tr(EXOS[self.exo]["conseils"][0]),
+                                                           Qt.TextElideMode.ElideRight, w - 32)
+        texte(p, cons, 16, y + 76, 13, col=c("#4fbf6a").name(), contour=None, gras=False)
+        p.end()
+
+
 # ================================================================== la fenêtre
 CSS_SPORT = """
 QPushButton#prog { background: #26232d; border: 1px solid #3a3644; border-radius: 12px; color: #ece9f2;
@@ -1429,6 +1597,9 @@ QPushButton#choix { background: #26232d; border: 1px solid #3a3644; border-radiu
 QPushButton#choix:checked { background: #ff5fa8; border-color: #ff5fa8; color: white; font-weight: 700; }
 QPushButton#ctrl { background: #26232d; border: 1px solid #3a3644; border-radius: 10px; color: #ece9f2; padding: 8px 14px; }
 QLabel#titre { font-size: 19px; font-weight: 800; color: #ffffff; }
+QLabel#titre2 { font-size: 21px; font-weight: 800; color: #ffffff; }
+QFrame#panneau { background: #1f1d25; border: 1px solid #3a3644; border-radius: 18px; }
+QLabel#bande { background: #2a2731; border-radius: 12px; padding: 10px 14px; font-size: 14px; }
 QLabel#seance { background: #26232d; border: 1px solid #3a3644; border-radius: 12px; padding: 10px 12px; font-size: 13px; }
 QLabel#recup { border: 1px solid #ffb340; border-radius: 10px; padding: 8px 10px; }
 QPushButton#mal { background: #4a1f2a; border: 1px solid #ff4d5e; border-radius: 10px; color: #ffd6da; padding: 8px 14px; }
@@ -1463,48 +1634,53 @@ class SportWin(_Fenetre):
         return int(self.cfg.get("sport_xp", 0))
 
     # --- accueil : les zones à travailler, où, coach, niveau, durée, puis la séance proposée
+    def montrer(self):
+        super().montrer()
+        try:                                              # en grand, pour que tout le monde voie
+            ecr = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+            if self.width() < ecr.width() * 0.8:
+                self.setGeometry(ecr.adjusted(16, 16, -16, -16))
+        except Exception:
+            pass
+
     def remplir(self):
         if self.scene is not None:
             return
         _vider(self.zone)
-        defil = QScrollArea()                       # tout reste lisible, même avec une grande police ou une petite fenêtre
-        defil.setWidgetResizable(True)
-        defil.setFrameShape(QFrame.Shape.NoFrame)
-        page = QWidget()
-        page.setObjectName("fond")
-        Z = QVBoxLayout(page)
-        Z.setContentsMargins(0, 0, 6, 0)
-        Z.setSpacing(8)
-        defil.setWidget(page)
-        self.zone.addWidget(defil, 1)
         log = self.cfg.get("sport_log", [])
         niv, _dans, _besoin = niveau_xp(self.xp_total())
-        haut = QHBoxLayout()
-        t = QLabel(tr("Que veux-tu travailler aujourd'hui ?"))
-        t.setObjectName("titre")
-        haut.addWidget(t)
-        haut.addStretch()
-        st = QLabel(f"{tr('Niveau')} {niv} · {len(log)} " + tr("séance(s)"))
-        st.setObjectName("petit")
-        haut.addWidget(st)
-        Z.addLayout(haut)
-        l = QLabel(tr("Clique sur les zones du corps ou sur les boutons (plusieurs possibles). Viki prépare une séance "
-                      "d'après les conseils des guides de santé : des gestes lents et contrôlés, 8 à 12 répétitions, "
-                      "du repos entre les séries."))
-        l.setObjectName("desc")
-        l.setWordWrap(True)
-        Z.addWidget(l)
-        ligne = QHBoxLayout()
-        ligne.setSpacing(14)
-        self.carte = CarteCorps(self)
-        ligne.addWidget(self.carte, 0, Qt.AlignmentFlag.AlignTop)
-        droite = QVBoxLayout()
+        corps = QHBoxLayout()
+        corps.setSpacing(16)
+        self.zone.addLayout(corps, 1)
+        # ---- à gauche : tes choix
+        gauche = QFrame()
+        gauche.setObjectName("panneau")
+        gauche.setFixedWidth(max(470, min(600, int(self.width() * 0.3))))
+        gd = QScrollArea()
+        gd.setWidgetResizable(True)
+        gd.setFrameShape(QFrame.Shape.NoFrame)
+        gd.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        pg = QWidget()
+        pg.setObjectName("fond")
+        G = QVBoxLayout(pg)
+        G.setContentsMargins(16, 14, 16, 14)
+        G.setSpacing(10)
+        gd.setWidget(pg)
+        lg = QVBoxLayout(gauche)
+        lg.setContentsMargins(0, 0, 0, 0)
+        lg.addWidget(gd)
+        corps.addWidget(gauche)
+        t = QLabel("1 · " + tr("Que veux-tu travailler ?"))
+        t.setObjectName("titre2")
+        G.addWidget(t)
+        self.carte = CarteCorps(self, k=min(1.45, (gauche.width() - 40) / 300))
+        G.addWidget(self.carte, 0, Qt.AlignmentFlag.AlignHCenter)
         puces = QGridLayout()
         puces.setSpacing(6)
         self.b_zones = {}
         for i, (k, nom) in enumerate(ZONES.items()):
             b = QPushButton(tr(nom).replace("&", "&&"))
-            b.setMinimumHeight(b.fontMetrics().height() + 22)
+            b.setMinimumHeight(b.fontMetrics().height() + 20)
             b.setObjectName("choix")
             b.setCheckable(True)
             b.setChecked(k in self.zones)
@@ -1512,55 +1688,108 @@ class SportWin(_Fenetre):
             b.clicked.connect(lambda _c=False, k=k: self.basculer_zone(k))
             puces.addWidget(b, i // 3, i % 3)
             self.b_zones[k] = b
-        droite.addLayout(puces)
+        G.addLayout(puces)
+        t2 = QLabel("2 · " + tr("Comment ?"))
+        t2.setObjectName("titre2")
+        G.addWidget(t2)
         g = QGridLayout()
-        g.setHorizontalSpacing(8)
-        self._groupe(g, 0, tr("Où ?"), [("maison", "🏠 " + tr("À la maison")), ("salle", "🏋️ " + tr("À la salle"))],
+        g.setHorizontalSpacing(6)
+        g.setVerticalSpacing(6)
+        self._groupe(g, 0, tr("Où ?"), [("maison", "🏠 " + tr("Maison")), ("salle", "🏋️ " + tr("Salle"))],
                      self.lieu, self._set_lieu)
         self._groupe(g, 1, tr("Coach"), [("viki", "💜 Viki"), ("brasier", "🔥 Brasier")], self.coach_nom, self._set_coach)
         self._groupe(g, 2, tr("Niveau"), [("doux", tr("Débutant")), ("normal", tr("Normal")), ("costaud", tr("Confirmé"))],
                      self.niveau, self._set_niveau)
         self._groupe(g, 3, tr("Durée"), [(10, "10 min"), (20, "20 min"), (30, "30 min")], self.minutes, self._set_minutes)
-        self._groupe(g, 4, tr("Format"), [("series", tr("Séries")), ("circuit", "⏱ " + tr("Circuit chrono"))], self.format,
+        self._groupe(g, 4, tr("Format"), [("series", tr("Séries")), ("circuit", "⏱ " + tr("Circuit"))], self.format,
                      self._set_format)
         if self.lieu == "maison":
-            self._groupe(g, 5, tr("Matériel"), [(False, tr("Sans haltères")), (True, "🏋️ " + tr("J'ai des haltères"))],
+            self._groupe(g, 5, tr("Matériel"), [(False, tr("Sans haltères")), (True, "🏋️ " + tr("Haltères"))],
                          self.halteres, self._set_halteres)
-        droite.addLayout(g)
-        self.l_seance = QLabel()
-        self.l_seance.setObjectName("seance")
-        self.l_seance.setWordWrap(True)
-        self.l_seance.setTextFormat(Qt.TextFormat.RichText)
-        droite.addWidget(self.l_seance, 1)
-        self.l_recup = QLabel()
-        self.l_recup.setObjectName("recup")
-        self.l_recup.setWordWrap(True)
-        droite.addWidget(self.l_recup)
-        bas = QHBoxLayout()
+        G.addLayout(g)
+        G.addStretch()
+        # ---- à droite : ta séance
+        droite = QFrame()
+        droite.setObjectName("panneau")
+        corps.addWidget(droite, 1)
+        dv = QVBoxLayout(droite)
+        dv.setContentsMargins(18, 14, 18, 14)
+        dv.setSpacing(10)
+        haut = QHBoxLayout()
+        tt = QVBoxLayout()
+        t3 = QLabel("3 · " + tr("Ta séance"))
+        t3.setObjectName("titre2")
+        tt.addWidget(t3)
+        self.l_resume = QLabel()
+        self.l_resume.setObjectName("desc")
+        tt.addWidget(self.l_resume)
+        haut.addLayout(tt, 1)
+        st = QLabel(f"{tr('Niveau')} {niv} · {len(log)} " + tr("séance(s)"))
+        st.setObjectName("petit")
+        haut.addWidget(st, 0, Qt.AlignmentFlag.AlignTop)
         autre = QPushButton("🔀  " + tr("Autre séance"))
         autre.setObjectName("choix")
-        autre.setMinimumHeight(44)
+        autre.setMinimumHeight(48)
         autre.setToolTip(tr("Tire d'autres exercices pour les mêmes zones"))
         autre.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         autre.clicked.connect(self.autre_seance)
-        bas.addWidget(autre)
+        haut.addWidget(autre)
         go = QPushButton("▶  " + tr("C'est parti !"))
         go.setObjectName("gros")
-        go.setMinimumHeight(44)
+        go.setMinimumHeight(48)
+        go.setMinimumWidth(220)
         go.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         go.clicked.connect(self.lancer_zones)
-        bas.addWidget(go, 1)
-        droite.addLayout(bas)
-        ligne.addLayout(droite, 1)
-        Z.addLayout(ligne, 1)
+        haut.addWidget(go)
+        dv.addLayout(haut)
+        self.l_recup = QLabel()
+        self.l_recup.setObjectName("recup")
+        self.l_recup.setWordWrap(True)
+        dv.addWidget(self.l_recup)
+        dd = QScrollArea()
+        dd.setWidgetResizable(True)
+        dd.setFrameShape(QFrame.Shape.NoFrame)
+        dd.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        pd = QWidget()
+        pd.setObjectName("fond")
+        self.v_seance = QVBoxLayout(pd)
+        self.v_seance.setContentsMargins(0, 0, 6, 0)
+        self.v_seance.setSpacing(10)
+        dd.setWidget(pd)
+        dv.addWidget(dd, 1)
         a = QLabel(tr("Chaque séance commence par un échauffement et finit par des étirements. Bois de l'eau, garde "
                       "le dos droit, et si ça fait mal (pas juste « dur »), arrête-toi. En cas de problème de santé, "
                       "demande d'abord l'avis d'un médecin.") + " " +
                    tr("Repères : ACSM et NHS (2 séances de renforcement par semaine, 48 h de repos pour un même muscle)."))
         a.setObjectName("petit")
         a.setWordWrap(True)
-        Z.addWidget(a)
+        dv.addWidget(a)
+        if not hasattr(self, "t_anim"):
+            self.t_anim = QTimer(self)
+            self.t_anim.timeout.connect(self._animer_apercu)
+            self.t0_apercu = time.monotonic()
+        self.t_anim.start(40)
         self.maj_apercu()
+
+    def _animer_apercu(self):
+        if self.scene is not None or not self.isVisible():
+            return
+        self.t_apercu = time.monotonic() - self.t0_apercu
+        for c in getattr(self, "cartes_exo", []):
+            try:
+                c.update()
+            except RuntimeError:
+                pass
+
+    def hideEvent(self, e):
+        if hasattr(self, "t_anim"):
+            self.t_anim.stop()
+        super().hideEvent(e)
+
+    def showEvent(self, e):
+        if hasattr(self, "t_anim") and self.scene is None:
+            self.t_anim.start(40)
+        super().showEvent(e)
 
     def basculer_zone(self, k):
         z = [x for x in self.zones if x != "tout"]
@@ -1588,6 +1817,20 @@ class SportWin(_Fenetre):
         self.graine = random.randrange(1 << 30)
         self.maj_apercu()
 
+    def _dose(self, e, series, n, repos, chrono):
+        E = EXOS[e]
+        if chrono:
+            return f"{n} s " + tr("d'effort") + f" · {repos} s " + tr("de repos")
+        if E.get("duree") and E.get("cotes"):
+            dose = f"{series} × {n // 2} s " + tr("par côté")
+        elif E.get("duree"):
+            dose = f"{series} × {n} s"
+        elif E.get("cotes") or E.get("alterne"):
+            dose = f"{series} × {n // 2} " + tr("par côté")
+        else:
+            dose = f"{series} × {n}"
+        return dose + " · " + tr("repos") + f" {repos} s"
+
     def maj_apercu(self):
         plan, resume = generer_seance(self.zones, self.lieu, self.niveau, self.minutes, **self._params())
         self.plan_prevu = plan
@@ -1595,55 +1838,45 @@ class SportWin(_Fenetre):
         duree = sum(n if typ == "repos" or chrono or EXOS[e].get("duree") else n * periode(e) for typ, e, n in plan) \
             + 3 * sum(1 for x in plan if x[0] != "repos")
         noms = [tr(ZONES[z]) for z in self.zones]
-        lignes = [f"<b>{' + '.join(noms)}</b> · {tr('À la maison') if self.lieu == 'maison' else tr('À la salle')} · "
-                  f"~{max(1, round(duree / 60))} min"]
-        lignes.append("<span style='color:#9a93ad'>" + tr("Échauffement") + " — " + tr("étirements et montées de genoux") +
-                      "</span>")
+        coach = "Brasier" if self.coach_nom == "brasier" else "Viki"
+        resume_txt = f"{' + '.join(noms)} · {tr('À la maison') if self.lieu == 'maison' else tr('À la salle')} · {coach} · " \
+                     f"~{max(1, round(duree / 60))} min · {len(resume)} " + tr("exercices")
         if chrono and resume:
-            lignes.append("⏱ <b>" + tr("Circuit") + f"</b> : {resume[0][1]} × " + tr("tour(s)") + f" · {resume[0][2]} s " +
-                          tr("d'effort") + f" / {resume[0][3]} s " + tr("de repos") + " · " + tr("2 min de pause entre les tours"))
-        for e, series, n, repos in resume:
-            E = EXOS[e]
-            if chrono:
-                lignes.append(f"• {tr(E['nom'])}")
-                if e in MUSCLES:
-                    lignes.append("<span style='color:#9a93ad'>&nbsp;&nbsp;&nbsp;💪 " + tr(MUSCLES[e]) + "</span>")
-                continue
-            if E.get("duree") and E.get("cotes"):
-                dose = f"{series} × {n // 2} s " + tr("par côté")
-            elif E.get("duree"):
-                dose = f"{series} × {n} s"
-            elif E.get("cotes") or E.get("alterne"):
-                dose = f"{series} × {n // 2} " + tr("par côté")
-            else:
-                dose = f"{series} × {n}"
-            lignes.append(f"• {tr(E['nom'])} — <b>{dose}</b> · " + tr("repos") + f" {repos} s")
-            if e in MUSCLES:
-                lignes.append("<span style='color:#9a93ad'>&nbsp;&nbsp;&nbsp;💪 " + tr(MUSCLES[e]) + "</span>")
-        lignes.append("<span style='color:#9a93ad'>" + tr("Retour au calme") + " — " + tr("étirements") + "</span>")
-        if duree < self.minutes * 60 * 0.7:
-            lignes.append("<span style='color:#d0861a'>" + tr("Séance plus courte que prévu : il y a peu d'exercices sûrs "
-                                                              "pour cette zone ici. Ajoute une autre zone pour l'allonger.") +
-                          "</span>")
+            resume_txt += f" · ⏱ {resume[0][1]} × " + tr("tour(s)")
+        self.l_resume.setText(resume_txt)
+        _vider(self.v_seance)
+        self.cartes_exo = []
+        ech = QLabel("🔥 <b>" + tr("Échauffement") + "</b>  ·  " + tr("étirements et montées de genoux"))
+        ech.setObjectName("bande")
+        self.v_seance.addWidget(ech)
+        grille = QGridLayout()
+        grille.setSpacing(14)
+        ncol = 3 if self.width() > 1300 else 2
+        halt = self.halteres and self.lieu == "maison"
+        for i, (e, series, n, repos) in enumerate(resume):
+            c = CarteExo(self, i + 1, e, self._dose(e, series, n, repos, chrono), self.coach_nom, self.lieu, halt)
+            grille.addWidget(c, i // ncol, i % ncol)
+            self.cartes_exo.append(c)
+        self.v_seance.addLayout(grille)
+        calme = QLabel("🧘 <b>" + tr("Retour au calme") + "</b>  ·  " + tr("étirements"))
+        calme.setObjectName("bande")
+        self.v_seance.addWidget(calme)
         infos = [tr(ZONE_INFO[z]) for z in self.zones if z in ZONE_INFO]
+        if duree < self.minutes * 60 * 0.7:
+            infos.append(tr("Séance plus courte que prévu : il y a peu d'exercices sûrs pour cette zone ici. "
+                            "Ajoute une autre zone pour l'allonger."))
         if infos:
-            lignes.append("<br><b>" + tr("Ce que tu travailles") + "</b>")
-            lignes += ["<span style='color:#9a93ad'>" + i + "</span>" for i in infos]
-        html = "<br>".join(lignes)
-        try:
-            import themes
-            html = themes.css(html)
-        except Exception:
-            pass
-        self.l_seance.setText(html)
+            li = QLabel("\n".join(infos))
+            li.setObjectName("desc")
+            li.setWordWrap(True)
+            self.v_seance.addWidget(li)
+        self.v_seance.addStretch()
         rec = zones_recentes(self.cfg.get("sport_log", []))
         cibles = set(ORDRE_TOUT if "tout" in self.zones else self.zones)
         deja = [z for z in rec if z in cibles and z != "cardio"]
         if deja:
-            self.l_recup.setText("⏳ " + tr("Tu as déjà travaillé ces muscles il y a moins de 48 h :") + " " +
-                                 ", ".join(tr(ZONES[z]) for z in deja) + ". " +
-                                 tr("Les guides conseillent de les laisser récupérer : choisis une autre zone, ou fais "
-                                    "une séance en niveau Débutant."))
+            self.l_recup.setText("⏳ " + ", ".join(tr(ZONES[z]) for z in deja) + " : " +
+                                 tr("travaillé il y a moins de 48 h. Choisis une autre zone, ou passe en Débutant."))
             self.l_recup.show()
         else:
             self.l_recup.hide()
@@ -1708,6 +1941,9 @@ class SportWin(_Fenetre):
                     chrono=self.format == "circuit")
 
     def lancer(self, prog, plan=None, lieu=None, zones=None, chrono=False):
+        if hasattr(self, "t_anim"):
+            self.t_anim.stop()
+        self.cartes_exo = []
         self.prog = prog or "+".join(zones or [])
         self.zones_seance = zones or []
         _vider(self.zone)

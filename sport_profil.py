@@ -144,6 +144,8 @@ def dessiner(p, nom, A, effort=0.0, dos=False):
         remplir(p, q, S["cheveux2"])
     membre_jambe("l", 0.7)
     membre_bras("l", 0.7)
+    if A.get("bras_dos"):                                     # bras levés : ils passent derrière la tête
+        membre_bras("p", 0.92)
     # tronc : une forme pleine, un peu plus large aux épaules
     b, ep = A["bassin"], A["epaule"]
     n = tra + 90
@@ -232,7 +234,8 @@ def dessiner(p, nom, A, effort=0.0, dos=False):
     if effort > 0.5:
         g = QPainterPath(); g.addEllipse(pt(-R * 0.2, R * 0.95), 10, 15)
         remplir(p, g, "#9fe0ff", 3)
-    membre_bras("p", 1.0)
+    if not A.get("bras_dos"):
+        membre_bras("p", 1.0)
 
 
 # ================================================================== les exercices de profil
@@ -451,9 +454,10 @@ def ex_squat_bras(x):
     """Squat bras levés : les bras restent dans le prolongement du buste, le regard droit devant."""
     A = ex_squat(x)
     tr = A["tronc_ang"]
-    bras(A, "p", angles=(tr - 16, tr - 14)); bras(A, "l", angles=(tr - 20, tr - 18))
+    bras(A, "p", angles=(tr - 26, tr - 22)); bras(A, "l", angles=(tr - 30, tr - 26))
     A["tete_ang"] = -90 + 10 * x
     A["tete"] = P(A["cou"], A["tete_ang"], L["tete_r"] * 0.9)
+    A["bras_dos"] = True
     return A
 
 

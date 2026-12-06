@@ -90,6 +90,26 @@ class PostIt(QWidget):
         self.setFixedSize(190, 170)
         if pos:
             self.move(pos)
+        self._fondu = None                    # il se décolle tout seul après 10 secondes (en fondu)
+        QTimer.singleShot(10000, self._partir)
+
+    def _partir(self):
+        try:
+            if self._drag is not None:            # on est en train de le déplacer : on attend un peu
+                return QTimer.singleShot(3000, self._partir)
+            self._fondu = QTimer(self)
+            self._fondu.timeout.connect(self._fondre)
+            self._fondu.start(40)
+        except RuntimeError:
+            pass
+
+    def _fondre(self):
+        o = self.windowOpacity() - 0.06
+        if o <= 0.05:
+            self._fondu.stop()
+            self.decoller()
+        else:
+            self.setWindowOpacity(o)
 
     def paintEvent(self, _):
         p = QPainter(self)
