@@ -203,7 +203,11 @@ _CACHE_RE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:
 _TAILLE_RE = re.compile(r"(?<![-\w])(min-|max-)?(width|height)\s*:[^;]*;?", re.I)
 
 
-def html_propre(h):
+def _texte_de(h):
+    return re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", h or "")).strip()
+
+
+def html_propre(h, cacher=True):
     """Prépare un mail HTML pour l'afficheur de Qt, qui ne comprend pas tout :
     - enlève ce qui est caché (version téléphone, texte d'aperçu…) : sinon il s'affiche quand même ;
     - enlève les largeurs fixes des tableaux et des cases : sinon une colonne s'écrase et le texte
@@ -213,24 +217,26 @@ def html_propre(h):
     h = re.sub(r"(?is)<!--\[if.*?<!\[endif\]-->", "", h)
     h = re.sub(r"(?is)<!--.*?-->", "", h)
     h = re.sub(r"(?is)<(script|iframe|object|embed|form|style|title|head)\b.*?</\1\s*>", "", h)
+    brut = h
     out = []
-    saute = [0]                                       # profondeur dans un bloc caché (0 = on garde)
+    saute = [None, 0]                                 # le bloc caché qu'on saute : (sa balise, profondeur)
 
     class P(HTMLParser):
         def handle_starttag(self, tag, attrs):
             vide = tag in _VIDES
             d = dict((k.lower(), v or "") for k, v in attrs)
-            if saute[0]:
-                if not vide:
-                    saute[0] += 1
+            if saute[0]:                              # on ne compte que la même balise : un <p> mal fermé
+                if tag == saute[0]:                   # dedans ne peut plus avaler tout le reste du mail
+                    saute[1] += 1
                 return
             if tag in ("meta", "link", "base", "input", "button", "select", "textarea"):
                 return
             style = d.get("style", "")
-            if _CACHE_RE.search(style) or "hidden" in d or (tag == "img" and d.get("width") in ("1", "0")
-                                                              and d.get("height") in ("1", "0")):
-                if not vide:
-                    saute[0] = 1
+            if tag == "img" and d.get("width") in ("1", "0") and d.get("height") in ("1", "0"):
+                return                                # pixel espion
+            if cacher and (_CACHE_RE.search(style) or "hidden" in d):
+                if not vide and tag not in ("body", "html", "table", "tbody"):
+                    saute[0], saute[1] = tag, 1
                 return
             garde = []
             for k, v in attrs:
@@ -257,8 +263,10 @@ def html_propre(h):
 
         def handle_endtag(self, tag):
             if saute[0]:
-                if tag not in _VIDES:
-                    saute[0] -= 1
+                if tag == saute[0]:
+                    saute[1] -= 1
+                    if saute[1] <= 0:
+                        saute[0], saute[1] = None, 0
                 return
             if tag not in _VIDES:
                 out.append(f"</{tag}>")
@@ -278,7 +286,12 @@ def html_propre(h):
         p = P(convert_charrefs=False)
         p.feed(h)
         p.close()
-        return "".join(out)
+        res = "".join(out)
+        # filet de sécurité : si le nettoyage a fait disparaître presque tout le texte, on garde le caché
+        avant, apres = len(_texte_de(brut)), len(_texte_de(res))
+        if cacher and avant > 120 and apres < 0.35 * avant:
+            return html_propre(brut, cacher=False)
+        return res
     except Exception:
         return re.sub(r"(?is)<(meta|link|base)\b[^>]*>", "", h)
 
@@ -742,6 +755,8 @@ class MailWindow(QWidget):
                 self.view.cid[cle] = img
                 h += f"<p style='margin-top:14px'><img src='cid:{cle}'><br><small>📎 {html.escape(n)}</small></p>"
         h = html_propre(h)                           # sans le caché ni les pixels espions
+        if len(_texte_de(h)) < 15 and not cid and len((r.get("texte") or "").strip()) > 40:
+            return                                    # rien de lisible en HTML : on garde la version texte
         web = IMG_WEB_RE.findall(h)
         manquent = [u for u in web if (u if not u.startswith("//") else "https:" + u) not in self.view.web]
         if manquent and not r.get("web_img"):

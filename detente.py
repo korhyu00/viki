@@ -128,6 +128,15 @@ def _avatar_dessine(comp, pose, tenue=""):
     elif pose == "boit":                                  # la tasse près de la bouche
         m = bras(10, 150, -60, -120)
         pts["main"] = m
+    elif pose == "arrose":                                # 🚿 l'arrosoir tendu devant elle
+        m = bras(70, 130, 130, 10)
+        pts["main"] = m
+    elif pose == "panier":                                # 🧺 le panier au bout du bras
+        m = bras(40, 160, 30, 150)
+        pts["main"] = m
+    elif pose == "jardine":                               # 🌱 la petite pelle, penchée vers la terre
+        m = bras(60, 140, 110, 90)
+        pts["main"] = m
     else:
         pts["main"] = A["main_d"]
     tn = d.tenues.get(e.tenue, d.tenues[""])
@@ -156,6 +165,56 @@ def _avatar_dessine(comp, pose, tenue=""):
                 d.main(p, A["main_" + c], A["ang_main_" + c], None)
             except Exception:
                 pass
+    if pose == "arrose":                                  # l'arrosoir vert, penché, avec son bec
+        m = pts["main"]
+        p.save()
+        p.translate(m.x() + 40, m.y() + 30)
+        p.rotate(18)
+        p.setPen(QPen(QColor("#111111"), 6))
+        p.setBrush(QColor("#3fa66a"))
+        p.drawRoundedRect(QRectF(-70, -40, 140, 110), 18, 18)
+        bec = QPainterPath(QPointF(60, -10))
+        bec.lineTo(QPointF(190, -80))
+        bec.lineTo(QPointF(200, -64))
+        bec.lineTo(QPointF(64, 18))
+        bec.closeSubpath()
+        p.drawPath(bec)
+        p.drawEllipse(QPointF(204, -74), 22, 14)          # la pomme d'arrosoir
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(-50, -100, 100, 100), 0, 180 * 16)   # l'anse
+        p.restore()
+        pts["bec"] = QPointF(m.x() + 40 + 230, m.y() + 30 + 0)
+    elif pose == "panier":                                # le panier en osier, avec des légumes
+        m = pts["main"]
+        p.setPen(QPen(QColor("#111111"), 6))
+        p.setBrush(QColor("#c98a4a"))
+        pan = QPainterPath(QPointF(m.x() - 90, m.y() + 20))
+        pan.lineTo(QPointF(m.x() + 90, m.y() + 20))
+        pan.lineTo(QPointF(m.x() + 70, m.y() + 130))
+        pan.lineTo(QPointF(m.x() - 70, m.y() + 130))
+        pan.closeSubpath()
+        for c, dx in (("#e8412f", -40), ("#ff9f1c", 10), ("#6ab04c", 50)):
+            p.setBrush(QColor(c))
+            p.drawEllipse(QPointF(m.x() + dx, m.y() + 12), 30, 26)
+        p.setBrush(QColor("#c98a4a"))
+        p.drawPath(pan)
+        p.setPen(QPen(QColor("#8a5a2a"), 4))
+        for k in range(1, 4):
+            p.drawLine(QPointF(m.x() - 86 + k * 4, m.y() + 20 + k * 27), QPointF(m.x() + 86 - k * 4, m.y() + 20 + k * 27))
+        p.setPen(QPen(QColor("#111111"), 7))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(m.x() - 80, m.y() - 60, 160, 150), 20 * 16, 140 * 16)   # l'anse
+    elif pose == "jardine":                               # la petite pelle
+        m = pts["main"]
+        p.setPen(QPen(QColor("#111111"), 6))
+        p.setBrush(QColor("#8a5a2a"))
+        p.drawRoundedRect(QRectF(m.x() - 12, m.y() - 10, 24, 70), 10, 10)
+        p.setBrush(QColor("#b8c4cc"))
+        pel = QPainterPath(QPointF(m.x() - 26, m.y() + 56))
+        pel.lineTo(QPointF(m.x() + 26, m.y() + 56))
+        pel.quadTo(QPointF(m.x() + 24, m.y() + 130), QPointF(m.x(), m.y() + 150))
+        pel.quadTo(QPointF(m.x() - 24, m.y() + 130), QPointF(m.x() - 26, m.y() + 56))
+        p.drawPath(pel)
     if pose == "boit":                                    # la tasse fumante, devant la main
         m = pts["main"]
         p.setPen(QPen(QColor("#111111"), 5))
@@ -1459,6 +1518,8 @@ class JardinScene(QWidget):
         super().__init__()
         self.det = det
         self.avatar = avatar
+        self.poses = {}                   # le personnage dessiné sans arme : debout, arrose, panier, jardine
+        self.pluie = 0.0                  # 🌧️ fin de l'averse (monotonic)
         self.setMinimumHeight(360)
         self.setMouseTracking(True)
         self.survol = -1
@@ -1550,6 +1611,10 @@ class JardinScene(QWidget):
             pl = d[random.choice(plantees)]
             pl["escargot" if random.random() < 0.35 else "herbe"] = True
             self.det._save()
+        soif = [i for i, pl in enumerate(d[:PARCELLES]) if pl and not self._intrus(pl)
+                and self.det._pousse(pl) < 1 and not (pl.get("arrose") and time.time() - pl["arrose"] < 4 * 3600)]
+        if len(soif) >= 2 and moment() != "nuit" and time.monotonic() > self.pluie + 600 and random.random() < 0.06:
+            self.averse()
         if self.cible:
             return
         t = self._taches()
@@ -1613,6 +1678,17 @@ class JardinScene(QWidget):
                 return
         self.det._save()
         self.det._maj_jardin()
+
+    def averse(self):
+        """🌧️ Une petite averse : tout le jardin est arrosé d'un coup."""
+        self.pluie = time.monotonic() + 9
+        for pl in self.det.d["jardin"][:PARCELLES]:
+            if pl and not self._intrus(pl) and self.det._pousse(pl) < 1:
+                pl["arrose"] = time.time()
+        self.det._save()
+        self.det._maj_jardin()
+        self.det.dire(random.choice(["Oh, il pleut ! Tout le jardin est arrosé. 🌧️",
+                                     "Une petite averse : les plantes sont contentes ! 🌱"]))
 
     def aide(self, i):
         """Tu as cliqué : si elle allait justement s'en occuper, elle te remercie."""
@@ -1687,6 +1763,29 @@ class JardinScene(QWidget):
         for _ in range(30):
             p.setBrush(QColor(0, 0, 0, 22))
             p.drawEllipse(QPointF(rnd.uniform(0, w), rnd.uniform(allee.top() + 4, h - 3)), rnd.uniform(3, 7), 2.4)
+        # 🪨 des pierres plates dans l'allée
+        for k in range(9):
+            sx = w * (0.06 + k * 0.11)
+            p.setBrush(QColor("#c9b896" if not nuit else "#5a4e3a"))
+            p.drawEllipse(QPointF(sx, allee.top() + allee.height() * 0.55), w * 0.03, allee.height() * 0.22)
+        # 🐸 la petite mare, à droite, sous l'arbre
+        mare = QRectF(w * 0.928, horizon + h * 0.14, w * 0.066, h * 0.08)
+        p.setBrush(QColor("#8a8a7a"))
+        p.drawEllipse(mare.adjusted(-5, -4, 5, 4))
+        gm = QLinearGradient(mare.topLeft(), mare.bottomLeft())
+        gm.setColorAt(0, QColor("#7fc4e8" if not nuit else "#2a4a6a"))
+        gm.setColorAt(1, QColor("#3f86b8" if not nuit else "#1a2e48"))
+        p.setBrush(gm)
+        p.drawEllipse(mare)
+        p.setBrush(QColor("#5aa04a"))
+        p.drawEllipse(QPointF(mare.left() + mare.width() * 0.32, mare.center().y() + 2), 9, 5)
+        p.setBrush(QColor("#ff9fc4"))
+        p.drawEllipse(QPointF(mare.left() + mare.width() * 0.32, mare.center().y() - 1), 3, 3)
+        p.setPen(QPen(QColor(255, 255, 255, 110), 1.2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        rr = (time.monotonic() * 8) % 18
+        p.drawEllipse(QPointF(mare.left() + mare.width() * 0.68, mare.center().y()), rr, rr * 0.35)
+        p.setPen(Qt.PenStyle.NoPen)
         now = time.time()
         d = self.det.d["jardin"]
         fp = QFont()
@@ -1846,10 +1945,55 @@ class JardinScene(QWidget):
                 p.drawText(QRectF(r.left(), r.top() - 10 - u * 26, r.width(), 22), Qt.AlignmentFlag.AlignCenter, texte)
                 p.setPen(Qt.PenStyle.NoPen)
                 fp.setBold(False)
+        # 🌧️ l'averse
+        reste = self.pluie - time.monotonic()
+        if reste > 0:
+            al = min(1.0, reste / 2.0, (9 - reste) / 1.5)
+            p.fillRect(QRectF(0, 0, w, h), QColor(60, 80, 110, int(60 * al)))
+            p.setPen(QPen(QColor(190, 220, 255, int(170 * al)), 1.4))
+            for k in range(140):
+                x = (k * 97.3 + t * 40) % w
+                y = (k * 53.1 + t * 520) % h
+                p.drawLine(QPointF(x, y), QPointF(x - 3, y + 11))
+            p.setPen(Qt.PenStyle.NoPen)
         # Viki
         vxp = self.vx * w
         sol = h * 0.99
-        if self.avatar is not None and not self.avatar.isNull():
+        pose_k = {"💧": "arrose", "🧺": "panier", "🧤": "jardine", "🌱": "jardine"}.get(self.outil, "debout")
+        pose = self.poses.get(pose_k) or self.poses.get("debout")
+        if pose:                                          # dessinée sans arme, avec le bon outil
+            ph = h * 0.42
+            pm = pose[0].scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
+            marche = self.cible and not self.outil
+            saut = abs(math.sin(t * 9)) * 3 if marche else 0
+            gauche = False
+            if marche and self.cible[0] is not None:
+                but = (self._rects()[self.cible[0]].center().x() - self._rects()[self.cible[0]].width() * 0.62)
+                gauche = but < vxp
+            cx = 0.3                                      # le milieu du personnage dans son image
+            if gauche:
+                from PyQt6.QtGui import QTransform
+                pm = pm.transformed(QTransform().scale(-1, 1))
+                cx = 0.7
+            p.setBrush(QColor(0, 0, 0, 45))
+            p.drawEllipse(QPointF(vxp, sol - 3), ph * 0.12, 5)
+            x0, y0 = vxp - pm.width() * cx, sol - ph - saut
+            p.drawPixmap(int(x0), int(y0), pm)
+            if pose_k == "arrose" and "bec" in pose[1]:   # l'eau qui coule du bec de l'arrosoir
+                bx, by = pose[1]["bec"]
+                ox, oy = x0 + bx * pm.width(), y0 + by * pm.height()
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(120, 190, 255, 210))
+                for k in range(7):
+                    dy = ((t * 140 + k * 13) % 60)
+                    p.drawEllipse(QPointF(ox + k * 2 - 6, oy + dy), 2.2, 3.4)
+            elif self.outil and pose_k == "debout":       # 🎵 quand elle flâne
+                fp.setPixelSize(int(h * 0.06))
+                p.setFont(fp)
+                p.setPen(QColor("#000000"))
+                p.drawText(QRectF(vxp + ph * 0.1, sol - ph * 1.05 + math.sin(t * 4) * 4, 50, 50),
+                           Qt.AlignmentFlag.AlignCenter, self.outil)
+        elif self.avatar is not None and not self.avatar.isNull():
             ph = h * 0.4
             pm = self.avatar.scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
             marche = self.cible and not self.outil
@@ -2132,7 +2276,8 @@ class Detente(QWidget):
         """Le personnage sans arme : la canne à la main, ou au coin du feu (guimauve, tasse, dodo)."""
         poses = {}
         tenue = getattr(self.comp, "outfit", "") or ""
-        for k in ("peche", "peche_assis", "feu_assis", "boit_assis", "dort_assis"):
+        for k in ("peche", "peche_assis", "feu_assis", "boit_assis", "dort_assis",
+                  "debout", "arrose", "panier", "jardine"):
             try:
                 r = _avatar_dessine(self.comp, k, tenue if isinstance(tenue, str) else "")
             except Exception:
@@ -2140,6 +2285,9 @@ class Detente(QWidget):
             if r:
                 poses[k] = r
         self.lac.poses = poses
+        if hasattr(self, "scene_jardin"):                 # 🌱 au jardin aussi : sans arme, avec ses outils
+            self.scene_jardin.poses = poses
+            self.scene_jardin.avatar = self._image_viki()
         self.lac.avatar = self._image_viki()
 
     def showEvent(self, e):
@@ -2342,7 +2490,22 @@ class Detente(QWidget):
         info.setStyleSheet("color:#7a6a58;")
         v.addWidget(info)
         self.scene_jardin = JardinScene(self, self._image_viki())
+        if hasattr(self, "lac"):
+            self.scene_jardin.poses = dict(getattr(self.lac, "poses", {}))
         v.addWidget(self.scene_jardin, 1)
+        rang = QHBoxLayout()
+        b = QPushButton("💧 " + tr("Tout arroser"))
+        b.setToolTip(tr("Arrose d'un coup toutes les plantes qui ont soif"))
+        b.clicked.connect(self._tout_arroser)
+        rang.addWidget(b)
+        b = QPushButton("🧺 " + tr("Tout récolter"))
+        b.setToolTip(tr("Récolte tout ce qui est mûr"))
+        b.clicked.connect(self._tout_recolter)
+        rang.addWidget(b)
+        self.l_recoltes = QLabel("")
+        self.l_recoltes.setStyleSheet("color:#7a6a58;")
+        rang.addWidget(self.l_recoltes, 1)
+        v.addLayout(rang)
         self.parcelles = []
         v.addWidget(QLabel(tr("Mes graines (clique pour en acheter) :")))
         self.g_graines = QGridLayout()
@@ -2375,11 +2538,45 @@ class Detente(QWidget):
             j.append(None)
         if hasattr(self, "scene_jardin"):
             self.scene_jardin.update()
+        if hasattr(self, "l_recoltes"):                  # 🧺 tout ce que vous avez récolté ensemble
+            rec = self.d.get("recoltes", {})
+            tot = sum(rec.values())
+            self.l_recoltes.setText((tr("Récoltes :") + f" {tot}  " + "  ".join(
+                f"{g[2]}×{rec[g[0]]}" for g in GRAINES if rec.get(g[0]))) if tot else
+                tr("Pas encore de récolte : plante une graine !"))
         for cle, nom, emoji, _m, prix, _g in GRAINES:
             n = int(self.d["graines"].get(cle, 0))
             b = self.b_graines[cle]
             b.setText(f"{emoji} {tr(nom)} ×{n}   (+1 : {prix} 🐚)")
             b.setStyleSheet("font-weight:700; border:2px solid #6aa87a;" if cle == self.graine_choisie else "")
+
+    def _tout_arroser(self):
+        n = 0
+        for pl in self.d["jardin"][:PARCELLES]:
+            if pl and self._pousse(pl) < 1 and not (pl.get("arrose") and time.time() - pl["arrose"] < 4 * 3600):
+                pl["arrose"] = time.time()
+                n += 1
+        if not n:
+            return self.dire("Tout est déjà arrosé ! 💧")
+        for i, pl in enumerate(self.d["jardin"][:PARCELLES]):
+            if pl and pl.get("arrose") and time.time() - pl["arrose"] < 2:
+                self.scene_jardin.effet("eau", i)
+        self._son("arrose", 0.5)
+        self._save()
+        self._maj_jardin()
+
+    def _tout_recolter(self):
+        mur = [i for i, pl in enumerate(self.d["jardin"][:PARCELLES]) if pl and self._pousse(pl) >= 1]
+        if not mur:
+            return self.dire("Rien n'est encore mûr : patience ! 🌱")
+        for i in mur:
+            g = next((x for x in GRAINES if x[0] == self.d["jardin"][i]["graine"]), GRAINES[0])
+            self.scene_jardin.effet("panier", i, f"{g[2]} +{g[5]} 🐚")
+            self._recolter(i)
+        self._son("recolte")
+        self._save()
+        self._maj_jardin()
+        self._maj_haut()
 
     def _acheter(self, cle):
         """Un clic sur une graine : je la choisis pour planter, et j'en achète une."""

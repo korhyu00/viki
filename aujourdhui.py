@@ -537,6 +537,35 @@ class Aujourdhui(Deplacable, QWidget):
             if w:
                 w.deleteLater()
 
+    def _tuile_mails(self, c):
+        """📧 Les mails non lus, toutes adresses confondues : un clic ouvre la boîte."""
+        try:
+            import mails as M
+            comptes = [x for x in M.comptes() if x.get("mdp")]
+        except Exception:
+            M, comptes = None, []
+        if not comptes:
+            return Tuile("📧 " + tr("Mails"), texte=tr("Pas encore connectés."), petit=tr("Clique : connecter ma boîte"),
+                         action=lambda: (self.hide(), c.connecter_mails()) if hasattr(c, "connecter_mails") else None)
+        n = c.__dict__.get("_mails_n")
+        if n is None and not self.__dict__.get("_mails_demande"):
+            self._mails_demande = True                    # on compte une fois, sans rien marquer comme lu
+
+            def compter():
+                return sum(M.nb_non_lus(x) for x in comptes)
+
+            def fini(r):
+                if not isinstance(r, Exception):
+                    c._mails_n = r
+                    if self.isVisible():
+                        self.remplir()
+            c._bg(compter, fini)
+        gros = "…" if n is None else ("✅" if n == 0 else str(n))
+        texte = tr("Aucun mail non lu") if n == 0 else (tr("non lu(s)") if n else "")
+        adr = f" · {len(comptes)} " + tr("adresses") if len(comptes) > 1 else ""
+        return Tuile("📧 " + tr("Mails"), gros, texte=texte, petit=tr("Clique : mes mails") + adr,
+                     action=lambda: (self.hide(), c.ouvrir_mails()))
+
     def remplir(self):
         c, C = self.comp, self.C
         self._vider()
@@ -574,15 +603,13 @@ class Aujourdhui(Deplacable, QWidget):
         else:
             tuiles.append(Tuile("⏰ " + tr("Rappels"), texte=tr("Aucun rappel aujourd'hui."),
                                 petit=tr("Clique pour en créer un"), action=c.add_reminder_dialog))
-        # eau et routine (forme)
+        tuiles.append(self._tuile_mails(c))               # 📧 les mails (à la place du verre d'eau)
+        # routine (forme)
         try:
             import forme as _f
         except Exception:
             _f = None
         if _f:
-            v, obj = _f.eau_du_jour(c.cfg), int(c.cfg.get("sante_eau_objectif", 8))
-            tuiles.append(Tuile("💧 " + tr("Eau"), f"{v}/{obj}", petit=tr("Clique : +1 verre"),
-                                action=lambda: (_f.boire(c.cfg, 1), c.save_cfg(), self.remplir())))
             quand = "soir" if datetime.datetime.now().hour >= 16 else "matin"
             r = _f.routines(c.cfg)[quand]
             fait = len(_f.fait_du_jour(c.cfg, quand))
