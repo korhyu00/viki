@@ -9,7 +9,7 @@ import unicodedata
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF
 from PyQt6.QtGui import QColor, QPainter, QPen, QFont, QCursor
 from PyQt6.QtWidgets import (QWidget, QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QLineEdit,
-                             QComboBox, QCheckBox, QScrollArea, QApplication, QSizePolicy)
+                             QComboBox, QCheckBox, QScrollArea, QApplication, QSizePolicy, QPlainTextEdit, QMenu)
 
 from actu_fenetre import CSS, Deplacable, tr
 
@@ -36,7 +36,12 @@ QPushButton#jour { background: #26232d; border: 1px solid #3a3644; border-radius
 QFrame#col { background: #26232d; border: 1px solid #3a3644; border-radius: 10px; }
 QFrame#col[auj="true"] { border-color: #7F77DD; }
 QLabel#chip { color: white; border-radius: 6px; padding: 2px 6px; font-size: 11px; }
+QPlainTextEdit#note { background: transparent; color: #ece9f2; border: none; font-size: 12px; }
+QPushButton#nav { background: #2a2731; color: #ece9f2; border: 1px solid #3a3644; border-radius: 8px; padding: 3px 10px; }
 """
+# 🎨 les couleurs qu'on peut donner à un jour (bande en haut + fond teinté)
+COULEURS_JOUR = [("Rose", "#D4537E"), ("Violet", "#7F77DD"), ("Bleu", "#378ADD"), ("Vert", "#1D9E75"),
+                 ("Jaune", "#EF9F27"), ("Orange", "#D85A30"), ("Rouge", "#E24B4A"), ("Gris", "#888780")]
 
 
 def _sa(t):
@@ -462,8 +467,16 @@ def lire_ajout(texte):
 
 class PlanningWin(_Fenetre):
     def __init__(self, comp):
-        super().__init__(comp, "🗓️ " + tr("Ma semaine"), 760, 430)
-        self.setMinimumSize(560, 330)
+        super().__init__(comp, "🗓️ " + tr("Ma semaine"), 900, 500)
+        self.setMinimumSize(620, 380)
+        self.decal = 0                                # 0 = cette semaine, -1 = la précédente, +1 = la suivante
+        self._sauve = QTimer(self, singleShot=True, interval=800, timeout=self.comp.save_cfg)
+        for txt, d in (("◀", -1), ("•", 0), ("▶", 1)):
+            b = QPushButton(txt)
+            b.setObjectName("nav")
+            b.setToolTip({-1: tr("Semaine précédente"), 0: tr("Cette semaine"), 1: tr("Semaine suivante")}[d])
+            b.clicked.connect(lambda _c=False, d=d: self._semaine(d))
+            self.extra_top.addWidget(b)
         self.grille = QGridLayout()
         self.grille.setSpacing(6)
         self.lay.addLayout(self.grille, 1)
@@ -477,8 +490,9 @@ class PlanningWin(_Fenetre):
         b.clicked.connect(self._ajouter)
         ajout.addWidget(b)
         self.lay.addLayout(ajout)
-        aide = QLabel(tr("Clic sur une activité pour la retirer. Elle te rappelle ta journée le matin, et chaque "
-                         "activité un quart d'heure avant."))
+        aide = QLabel(tr("Écris directement dans un jour. Clic droit (ou ●) : choisir sa couleur. Clic sur une "
+                         "activité pour la retirer. Elle te rappelle ta journée le matin, et chaque activité un quart "
+                         "d'heure avant."))
         aide.setObjectName("petit")
         aide.setWordWrap(True)
         self.lay.addWidget(aide)
@@ -503,30 +517,105 @@ class PlanningWin(_Fenetre):
             self.comp.save_cfg()
         self.remplir()
 
+    # ---------- semaine affichée, notes et couleurs des jours
+    def _semaine(self, d):
+        self.decal = 0 if d == 0 else self.decal + d
+        self.remplir()
+
+    def _notes(self):
+        return self.comp.cfg.setdefault("semaine_notes", {})
+
+    def _couleurs(self):
+        return self.comp.cfg.setdefault("semaine_couleurs", {})
+
+    def _ecrit(self, iso, ed):
+        t = ed.toPlainText()
+        if t.strip():
+            self._notes()[iso] = t
+        else:
+            self._notes().pop(iso, None)
+        self._sauve.start()
+
+    def _menu_couleur(self, iso, pos):
+        m = QMenu(self)
+        for nom, c in COULEURS_JOUR:
+            a = m.addAction("●  " + tr(nom))
+            a.triggered.connect(lambda _c=False, c=c: self._colorer(iso, c))
+        m.addSeparator()
+        m.addAction("○  " + tr("Sans couleur")).triggered.connect(lambda: self._colorer(iso, ""))
+        m.exec(pos)
+
+    def _colorer(self, iso, c):
+        if c:
+            self._couleurs()[iso] = c
+        else:
+            self._couleurs().pop(iso, None)
+        self.comp.save_cfg()
+        self.remplir()
+
     def remplir(self):
         _vider(self.grille)
         auj = datetime.date.today()
-        lundi = auj - datetime.timedelta(days=auj.weekday())
+        lundi = auj - datetime.timedelta(days=auj.weekday()) + datetime.timedelta(weeks=self.decal)
+        fin = lundi + datetime.timedelta(days=6)
+        self.titre.setText("🗓️ " + tr("Ma semaine") + (f"  ·  {lundi.day}/{lundi.month:02d} – {fin.day}/{fin.month:02d}"
+                                                       if self.decal else ""))
         for j in range(7):
             d = lundi + datetime.timedelta(days=j)
+            iso = d.isoformat()
+            coul = self._couleurs().get(iso, "")
             col = QFrame()
-            col.setObjectName("col")
-            col.setProperty("auj", d == auj)
+            col.setObjectName("jourC")
+            fond = QColor(coul) if coul else None
+            teinte = (f"rgba({fond.red()},{fond.green()},{fond.blue()},38)" if fond else "#26232d")
+            bord = ("2px solid #378ADD" if d == auj else "1px solid #3a3644")
+            col.setStyleSheet(f"QFrame#jourC {{ background: {teinte}; border: {bord}; border-radius: 10px; }}")
+            col.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            col.customContextMenuRequested.connect(lambda p, iso=iso, c=col: self._menu_couleur(iso, c.mapToGlobal(p)))
             v = QVBoxLayout(col)
-            v.setContentsMargins(6, 6, 6, 6)
+            v.setContentsMargins(0, 0, 0, 6)
             v.setSpacing(4)
-            t = QLabel(f"{tr(JOURS[j]).capitalize()[:3]} {d.day}")
+            bande = QFrame()                          # 🎨 la bande de couleur, en haut de la carte
+            bande.setProperty("sans_theme", bool(coul))  # (sa couleur à elle, pas celle du thème)
+            bande.setFixedHeight(6)
+            bande.setStyleSheet(f"background: {coul or '#3a3644'}; border: none; border-top-left-radius: 9px; "
+                                "border-top-right-radius: 9px;")
+            v.addWidget(bande)
+            h = QHBoxLayout()
+            h.setContentsMargins(8, 2, 6, 0)
+            t = QLabel(f"{tr(JOURS[j]).capitalize()[:3]} {d.day}" + ("  · " + tr("aujourd'hui") if d == auj else ""))
             t.setObjectName("petit" if d != auj else "serie")
-            v.addWidget(t)
+            t.setWordWrap(True)
+            h.addWidget(t, 1)
+            pc = QPushButton("●")
+            pc.setObjectName("x")
+            pc.setFixedWidth(22)
+            pc.setToolTip(tr("Couleur du jour"))
+            pc.setProperty("sans_theme", bool(coul))
+            pc.setStyleSheet(f"color: {coul or '#6f6a80'}; font-size: 14px;")
+            pc.clicked.connect(lambda _c=False, iso=iso, b=pc: self._menu_couleur(
+                iso, b.mapToGlobal(b.rect().bottomLeft())))
+            h.addWidget(pc)
+            v.addLayout(h)
+            inner = QVBoxLayout()
+            inner.setContentsMargins(6, 0, 6, 0)
+            inner.setSpacing(4)
+            v.addLayout(inner)
             for e in du_jour(self.comp.cfg, d):
                 c = QPushButton((e["heure"] + " " if e.get("heure") else "") + e["txt"] + (" 🔁" if e.get("chaque") else ""))
                 c.setStyleSheet(f"QPushButton {{ background: {e.get('couleur', '#0a84ff')}; color: white; border: none; "
                                 f"border-radius: 6px; padding: 3px 5px; font-size: 11px; text-align: left; }}")
                 c.setToolTip(tr("Clic : retirer"))
                 c.clicked.connect(lambda _c=False, e=e: self._retirer(e))
-                v.addWidget(c)
-            v.addStretch()
+                inner.addWidget(c)
+            ed = QPlainTextEdit()                     # ✏️ on écrit directement dans le jour
+            ed.setObjectName("note")
+            ed.setPlaceholderText(tr("écrire…"))
+            ed.setPlainText(self._notes().get(iso, ""))
+            ed.textChanged.connect(lambda iso=iso, ed=ed: self._ecrit(iso, ed))
+            inner.addWidget(ed, 1)
             self.grille.addWidget(col, 0, j)
+            self.grille.setColumnStretch(j, 1)
 
 
 # ================================================================== 4. muscu à la maison (sans matériel)
