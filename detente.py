@@ -42,6 +42,79 @@ VALEUR = {1: 2, 2: 6, 3: 20}
 
 
 # ------------------------------------------------------------------ le personnage sans arme, en pose (pêche, feu de camp)
+class MusiqueJardin:
+    """🎵 La petite musique lo-fi du jardin (jardin_musique.py), en boucle, tout doucement."""
+
+    def __init__(self, comp):
+        self.comp = comp
+        self.proc = None
+        self.tm = QTimer()
+        self.tm.timeout.connect(self._rejouer)
+        self._prete = False
+
+    def actif(self):
+        cfg = getattr(self.comp, "cfg", {}) or {}
+        return (cfg.get("sons_jeux", True) and cfg.get("peche_son", True) and cfg.get("jardin_musique", True)
+                and not (hasattr(self.comp, "is_muted") and self.comp.is_muted()))
+
+    def jouer(self):
+        if self.proc is not None and self.proc.poll() is None:
+            return
+        import threading
+
+        def fabriquer():                                  # la 1re fois, le morceau est composé (quelques secondes)
+            try:
+                import jardin_musique as JM
+                JM.chemin()
+                self._prete = True
+            except Exception:
+                pass
+        if not self._prete:
+            th = threading.Thread(target=fabriquer, daemon=True)
+            th.start()
+            QTimer.singleShot(500, self._attendre)
+        else:
+            self._rejouer()
+
+    def _attendre(self):
+        if self._prete:
+            self._rejouer()
+        elif not getattr(self, "_stop", False):
+            QTimer.singleShot(500, self._attendre)
+
+    def _rejouer(self):
+        import subprocess
+        try:
+            if not self.actif() or not self._prete:
+                return
+            import jardin_musique as JM
+            cmd = self.comp._play_cmd(JM.chemin()) if getattr(self.comp, "player_cmd", None) else None
+            if not cmd:
+                return
+            v = max(0.03, min(1.0, float(self.comp.cfg.get("volume", 0.35)) * 0.45))
+            if cmd[0] == "pw-play":
+                cmd[2] = f"{v:.2f}"
+            elif cmd[0] == "paplay":
+                cmd[1] = f"--volume={int(v * 65536)}"
+            self._tuer()
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.tm.start(int(JM.duree() * 1000))
+        except Exception:
+            pass
+
+    def _tuer(self):
+        try:
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+        except Exception:
+            pass
+        self.proc = None
+
+    def arreter(self):
+        self.tm.stop()
+        self._tuer()
+
+
 def _avatar_dessine(comp, pose, tenue=""):
     """Redessine le personnage dessiné (Viki manga, Brasier, ceux des extensions) SANS son arme, dans une pose :
     « peche » (il tient la canne à deux mains), « feu » (une guimauve sur un bâton), « boit » (une tasse), « dort ».
@@ -2211,6 +2284,7 @@ class Detente(QWidget):
             ligne.addWidget(self.b_amb)
             v.addLayout(ligne)
             self.ambiance = PP.Ambiance(self.comp)
+        self.musique_jardin = MusiqueJardin(self.comp)
         self.lac = Lac(self, self._image_viki())
         self._maj_poses()
         v.addWidget(self.lac, 1)
@@ -2261,6 +2335,26 @@ class Detente(QWidget):
         else:
             amb.arreter()
             amb.coin = None
+        self._musique()
+
+    def _musique(self):
+        """🎵 Au jardin : la petite musique chill (si le son et la musique sont allumés)."""
+        mj = getattr(self, "musique_jardin", None)
+        if mj is None:
+            return
+        if self.isVisible() and self.tabs.currentIndex() == 1 and mj.actif():
+            mj.jouer()
+        else:
+            mj.arreter()
+
+    def _texte_musique(self):
+        self.b_mus.setText("🎵 " + tr("Musique") if self.b_mus.isChecked() else "🔇 " + tr("Sans musique"))
+
+    def _basculer_musique(self, on):
+        self.comp.cfg["jardin_musique"] = bool(on)
+        self._texte_musique()
+        self._save()
+        self._musique()
 
     def _texte_son(self):
         self.b_amb.setText("🔊 " + tr("Son") if self.b_amb.isChecked() else "🔇 " + tr("Muet"))
@@ -2299,12 +2393,16 @@ class Detente(QWidget):
         QTimer.singleShot(300, self._ambiance)
 
     def hideEvent(self, e):
+        if getattr(self, "musique_jardin", None):
+            self.musique_jardin.arreter()
         if getattr(self, "ambiance", None):
             self.ambiance.arreter()
             self.ambiance.coin = None
         super().hideEvent(e)
 
     def closeEvent(self, e):
+        if getattr(self, "musique_jardin", None):
+            self.musique_jardin.arreter()
         if getattr(self, "ambiance", None):
             self.ambiance.arreter()
         super().closeEvent(e)
@@ -2502,6 +2600,13 @@ class Detente(QWidget):
         b.setToolTip(tr("Récolte tout ce qui est mûr"))
         b.clicked.connect(self._tout_recolter)
         rang.addWidget(b)
+        self.b_mus = QPushButton()
+        self.b_mus.setCheckable(True)
+        self.b_mus.setChecked(bool(self.comp.cfg.get("jardin_musique", True)))
+        self.b_mus.setToolTip(tr("La petite musique chill du jardin"))
+        self.b_mus.toggled.connect(self._basculer_musique)
+        self._texte_musique()
+        rang.addWidget(self.b_mus)
         self.l_recoltes = QLabel("")
         self.l_recoltes.setStyleSheet("color:#7a6a58;")
         rang.addWidget(self.l_recoltes, 1)

@@ -441,6 +441,10 @@ else:
     _XD = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     DATA_DIR = _migrate_dir(_XD / "compagnon", _XD / "viki") if PORTABLE else APP_DIR
 ASSETS_DIR = DATA_DIR / "assets"
+# 🌸 le personnage par défaut : Viki, la version manga dessinée (l'ancienne image reste : « Viki classique »)
+PERSO_DEFAUT = ASSETS_DIR / "amies" / "viki_manga"
+if not (PERSO_DEFAUT / "character.json").exists():
+    PERSO_DEFAUT = ASSETS_DIR
 VOICE_DIRS = [DATA_DIR / "voices"] + ([APP_DIR / "voices"] if PORTABLE else [])
 
 
@@ -576,7 +580,7 @@ DEFAULT_CONFIG = {
     "copine_mots": True,           # un mot doux de temps en temps (mode copine)
     "copine_regarde": False,       # pendant un film, elle réagit à l'image (IA locale qui voit, sur ton PC)
     "copine_depuis": "",
-    "character_dir": str(ASSETS_DIR),
+    "character_dir": str(PERSO_DEFAUT),
     "pos": None,
     "scale": None,
     "on_top": True,
@@ -1524,10 +1528,10 @@ CHAR_ROOT = BASE_CONFIG_DIR / "personnages"
 
 
 def list_characters():
-    dirs = [ASSETS_DIR]
+    dirs = [PERSO_DEFAUT] + ([ASSETS_DIR] if PERSO_DEFAUT != ASSETS_DIR else [])
     amies = ASSETS_DIR / "amies"                   # personnages fournis avec le logiciel
     if amies.exists():
-        dirs += sorted(d for d in amies.iterdir() if (d / "character.json").exists())
+        dirs += sorted(d for d in amies.iterdir() if (d / "character.json").exists() and d != PERSO_DEFAUT)
     if CHAR_ROOT.exists():
         dirs += sorted(d for d in CHAR_ROOT.iterdir() if (d / "character.json").exists())
     dirs += [d for d in _MOD_CHAR_DIRS if d.exists()]
@@ -6323,16 +6327,29 @@ class Companion(QWidget):
         return pm
 
     def _load_character(self):
-        cdir = Path(self.cfg["character_dir"])
+        cdir = Path(self.cfg["character_dir"] or PERSO_DEFAUT)
+        if not self.cfg.get("perso_defaut_manga"):        # 🌸 une seule fois : la nouvelle Viki devient celle par défaut
+            self.cfg["perso_defaut_manga"] = True
+            if cdir.name == "assets" or not (cdir / "character.json").exists():
+                cdir = PERSO_DEFAUT
+                self.cfg["character_dir"] = str(cdir)
         if not (cdir / "character.json").exists():
-            cdir = ASSETS_DIR
+            # l'AppImage change de dossier à chaque lancement : on retrouve le personnage fourni par son nom
+            m = re.search(r"[/\\]assets[/\\]amies[/\\]([^/\\]+)[/\\]?$", str(cdir))
+            if m and (ASSETS_DIR / "amies" / m.group(1) / "character.json").exists():
+                cdir = ASSETS_DIR / "amies" / m.group(1)
+            elif re.search(r"[/\\]assets[/\\]?$", str(cdir)):
+                cdir = ASSETS_DIR
+            else:
+                cdir = PERSO_DEFAUT
+            self.cfg["character_dir"] = str(cdir)
         self.char_dir = cdir
         try:
             self.char = json.loads((cdir / "character.json").read_text(encoding="utf-8", errors="replace"))
         except Exception:
             log_error("fiche du personnage illisible")
-            cdir = self.char_dir = ASSETS_DIR
-            self.cfg["character_dir"] = str(ASSETS_DIR)
+            cdir = self.char_dir = ASSETS_DIR if cdir == PERSO_DEFAUT else PERSO_DEFAUT
+            self.cfg["character_dir"] = str(cdir)
             self.char = json.loads((cdir / "character.json").read_text(encoding="utf-8", errors="replace"))
         self.char_base = dict(self.char)
         img_dir = cdir
@@ -6350,7 +6367,7 @@ class Companion(QWidget):
         if self.src.isNull() and cdir != ASSETS_DIR:
             # personnage illisible (image manquante, mod retiré…) : on revient à Viki plutôt que de planter
             log_error("personnage illisible", RuntimeError(str(cdir)))
-            self.cfg["character_dir"] = str(ASSETS_DIR)
+            self.cfg["character_dir"] = str(PERSO_DEFAUT if cdir != PERSO_DEFAUT else ASSETS_DIR)
             self._perso_casse = str(cdir)
             return self._load_character()
         self._src_size0 = (self.src.width(), self.src.height())
@@ -26079,7 +26096,7 @@ class Companion(QWidget):
         current = Path(self.char_dir).resolve() == cdir
         shutil.rmtree(cdir, ignore_errors=True)
         if current:
-            self.switch_character(ASSETS_DIR, greet=False)
+            self.switch_character(PERSO_DEFAUT, greet=False)
             self.say(f"{name} est partie… C'est moi qui reprends la place !")
         else:
             self._rebuild_menus()
