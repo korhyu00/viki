@@ -18840,7 +18840,11 @@ class Companion(QWidget):
                 self.say(f"Tu as {len(res)} mail{'s' if len(res) > 1 else ''} non lu{'s' if len(res) > 1 else ''}. "
                          f"{first}.")
             if open_win:
-                self.mail_win = MailWindow(self, res)
+                try:
+                    import mail_fenetre
+                    self.mail_win = mail_fenetre.MailWindow(self, res)
+                except Exception:
+                    self.mail_win = MailWindow(self, res)
                 self.mail_win.show()
         self._bg(lambda: mails.unread(s, limit=25, body=True), done)
 

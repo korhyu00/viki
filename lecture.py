@@ -245,10 +245,12 @@ def make_window(comp):
     from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject
     from PyQt6.QtGui import QColor, QTextCursor, QTextCharFormat, QFont
     from PyQt6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QMenu,
-                                 QPushButton, QSplitter, QTextEdit, QVBoxLayout, QWidget)
+                                 QPushButton, QSplitter, QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
+    import lecture_pages as LP
 
     class Bridge(QObject):
         loaded = pyqtSignal(object)
+        manga_pret = pyqtSignal(object)
         traduit = pyqtSignal(object)
         progres = pyqtSignal(str)
 
@@ -271,6 +273,8 @@ def make_window(comp):
             self.lock = threading.Lock()
             self.bridge = Bridge()
             self.bridge.loaded.connect(self._loaded)
+            self.bridge.manga_pret.connect(self._manga_pret)
+            self.manga_path = ""
             self.bridge.traduit.connect(self._traduit)
             self.bridge.progres.connect(lambda t: self.status.setText(t))
             self.trad = ""                # langue de traduction affichée ("" = le texte original)
@@ -303,6 +307,22 @@ def make_window(comp):
             ob = QPushButton("📂 Ouvrir un livre…")
             ob.clicked.connect(lambda: self.open_book())
             top.addWidget(ob)
+            # 📖 comment on lit : en défilant, comme un vrai livre, ou comme un manga
+            self.mode_box = QComboBox()
+            for lab, k in (("📜 Défilement", "defil"), ("📖 Comme un livre", "livre"), ("🗾 Comme un manga", "manga")):
+                self.mode_box.addItem(lab, k)
+            self.mode_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+            self.mode_box.setToolTip("Lire en faisant défiler le texte, page par page comme un livre, "
+                                     "ou image par image comme un manga")
+            top.addWidget(self.mode_box)
+            self.sens_btn = QPushButton()
+            self.sens_btn.setToolTip("Sens de lecture du manga")
+            self.sens_btn.clicked.connect(self._sens)
+            top.addWidget(self.sens_btn)
+            self.double_btn = QPushButton()
+            self.double_btn.setToolTip("Une page ou deux pages côte à côte")
+            self.double_btn.clicked.connect(self._double)
+            top.addWidget(self.double_btn)
             lay.addLayout(top)
             sp = QSplitter()
             self.toc = QListWidget()
@@ -312,8 +332,20 @@ def make_window(comp):
             self.text.setReadOnly(True)
             self._set_size(float(comp.cfg.get("lecture_taille", 14)))
             self.text.viewport().installEventFilter(self)
+            self.livre = LP.VueLivre()
+            self.livre.tourne.connect(self._page_tournee)
+            self.livre.fin.connect(self._livre_fin)
+            self.livre.choisi.connect(self._livre_choisi)
+            self.livre.set_taille(self.size)
+            self.manga = LP.VueManga()
+            self.manga.rtl = bool(comp.cfg.get("manga_rtl", True))
+            self.manga.double_ = bool(comp.cfg.get("manga_double", False))
+            self.manga.change.connect(self._manga_page)
+            self.pile = QStackedWidget()
+            for w_ in (self.text, self.livre, self.manga):
+                self.pile.addWidget(w_)
             sp.addWidget(self.toc)
-            sp.addWidget(self.text)
+            sp.addWidget(self.pile)
             sp.setSizes([220, 760])
             lay.addWidget(sp, 1)
             bar = QHBoxLayout()
@@ -367,6 +399,9 @@ def make_window(comp):
             self.status.setStyleSheet("color: #8d7482;")
             bar.addWidget(self.status)
             lay.addLayout(bar)
+            self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(comp.cfg.get("lecture_mode", "defil"))))
+            self.mode_box.currentIndexChanged.connect(self._mode_change)
+            self._mode_change(sauver=False)
             self.tick = QTimer(self)
             self.tick.timeout.connect(self._tick)
             self.tick.start(80)
@@ -380,9 +415,12 @@ def make_window(comp):
             if not path:
                 path, _ = QFileDialog.getOpenFileName(
                     self, "Choisir un livre", str(Path.home()),
-                    "Livres (*.epub *.pdf *.txt *.md *.docx *.odt *.fb2 *.html *.htm);;Tous les fichiers (*)")
+                    "Livres et mangas (*.epub *.pdf *.txt *.md *.docx *.odt *.fb2 *.html *.htm *.cbz *.cbr *.cb7 "
+                    "*.zip *.rar *.7z);;Tous les fichiers (*)")
                 if not path:
                     return
+            if self._est_manga(path):
+                return self.open_manga(path)
             self.pause()
             self.status.setText("Ouverture du livre…")
             self.title.setText(f"<b>{html.escape(Path(path).stem)}</b>")
@@ -396,11 +434,16 @@ def make_window(comp):
 
         def _loaded(self, res):
             path, book, autoplay = res
+            if isinstance(book, Exception) and str(path).lower().endswith(".pdf"):
+                self.comp.say("Pas de texte dans ce PDF : je l'ouvre en images, comme un manga.")
+                return self.open_manga(path)
             if isinstance(book, Exception):
                 self.status.setText("")
                 self.comp.say(f"Je n'arrive pas à ouvrir ce livre : {str(book)[:120]}")
                 return
             self.book, self.path = book, str(Path(path).resolve())
+            if self.mode() == "manga":
+                self._mettre_mode("livre")
             st = load_state()
             pos = st.get("livres", {}).get(self.path, {})
             n_words = sum(len(p.split()) for _, ps in book["chapitres"] for p in ps)
@@ -513,6 +556,156 @@ def make_window(comp):
             if c + 1 < len(self.book["chapitres"]) and c + 1 not in self.trad_paras:
                 self._trad_chap(c + 1)                    # le suivant se prépare pendant que tu lis
 
+        # ---------- 📖 livre / 🗾 manga
+        def mode(self):
+            return self.mode_box.currentData() or "defil"
+
+        def _mettre_mode(self, k):
+            self.mode_box.blockSignals(True)
+            self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(k)))
+            self.mode_box.blockSignals(False)
+            self._mode_change()
+
+        def _mode_change(self, *_a, sauver=True):
+            k = self.mode()
+            self.pile.setCurrentIndex({"defil": 0, "livre": 1, "manga": 2}[k])
+            manga = k == "manga"
+            self.sens_btn.setVisible(manga)
+            self.double_btn.setVisible(manga)
+            self.toc.setVisible(not manga)
+            self._textes_manga()
+            if sauver:
+                self.comp.cfg["lecture_mode"] = k
+                try:
+                    self.comp.save_cfg()
+                except Exception:
+                    pass
+            if manga:
+                if self.path.lower().endswith(".pdf") and self.manga_path != self.path:
+                    self.open_manga(self.path)            # un PDF de manga : on le lit en images
+                elif not self.manga.pages and sauver:
+                    self.comp.say("Ouvre un manga : un fichier CBZ, CBR, un dossier d'images ou un PDF.")
+                self.manga.setFocus()
+            elif k == "livre":
+                if self.sents:
+                    self._highlight()
+                self.livre.setFocus()
+
+        def _textes_manga(self):
+            self.sens_btn.setText("⬅ Japonais (droite → gauche)" if self.manga.rtl else "➡ Occidental (gauche → droite)")
+            self.double_btn.setText("📖 Double page" if self.manga.double_ else "📄 Une page")
+
+        def _sens(self):
+            self.manga.rtl = not self.manga.rtl
+            self.comp.cfg["manga_rtl"] = self.manga.rtl
+            self.comp.save_cfg()
+            self._textes_manga()
+            self.manga.update()
+
+        def _double(self):
+            self.manga.double_ = not self.manga.double_
+            self.comp.cfg["manga_double"] = self.manga.double_
+            self.comp.save_cfg()
+            self._textes_manga()
+            self.manga.aller(self.manga.i)
+
+        def _page_tournee(self, pos):
+            """On tourne la page à la main : la lecture à voix haute repartira du haut de la nouvelle page."""
+            if self.playing or not self.sents:
+                return
+            i = next((k for k, s in enumerate(self.sents) if s[2] > pos), len(self.sents) - 1)
+            self.idx = i
+            self.gen += 1
+            a, b = self.sents[i][1], self.sents[i][2]
+            self.livre.sel = (a, b)
+            self.livre.update()
+            nch = len(self.book["chapitres"]) if self.book else 0
+            self.status.setText(f"Chapitre {self.chap + 1}/{nch} · phrase {self.idx + 1}/{len(self.sents)}")
+            self._save()
+
+        def _livre_fin(self, d):
+            if d > 0:
+                self.goto_chapter(self.chap + 1, 0)
+            elif self.chap > 0:
+                self.goto_chapter(self.chap - 1, 10 ** 6)
+                self.livre.aller_fin()
+
+        def _livre_choisi(self, pos):
+            if not self.sents:
+                return
+            i = next((k for k, s in enumerate(self.sents) if s[1] <= pos <= s[2]), None)
+            if i is None:
+                i = min(range(len(self.sents)), key=lambda k: abs(self.sents[k][1] - pos))
+            self.pause()
+            self.idx = i
+            self.gen += 1
+            self._highlight()
+            self.play()
+
+        @staticmethod
+        def _est_manga(path):
+            p = Path(path)
+            if p.suffix.lower() in (".cbz", ".cbr", ".cb7", ".rar", ".7z"):
+                return True
+            st = load_state().get("livres", {}).get(str(p.resolve()), {})
+            if st.get("manga"):
+                return True
+            try:
+                import manga as M
+                return M.is_manga_source(p)
+            except Exception:
+                return p.is_dir()
+
+        def open_manga(self, path):
+            import hashlib
+            path = str(Path(path).resolve())
+            self.pause()
+            self.status.setText("J'ouvre le manga…")
+            self.title.setText(f"<b>🗾 {html.escape(Path(path).stem)}</b>")
+            self._mettre_mode("manga")
+            cle = hashlib.md5(path.encode("utf-8", "ignore")).hexdigest()[:16]
+            work = Path.home() / ".cache" / "viki" / "manga_lecture" / cle
+
+            def travail():
+                try:
+                    import manga as M
+                    out = work / "pages"
+                    if out.is_dir() and not Path(path).is_dir():          # déjà extrait la dernière fois
+                        pages = sorted((f for f in out.rglob("*") if f.suffix.lower() in M.IMG_EXT),
+                                       key=M.natural_key)
+                        if pages:
+                            return path, pages
+                    return path, M.extract_pages(path, work)
+                except Exception as e:
+                    return path, e
+            threading.Thread(target=lambda: self.bridge.manga_pret.emit(travail()), daemon=True).start()
+
+        def _manga_pret(self, res):
+            path, pages = res
+            if isinstance(pages, Exception) or not pages:
+                self.status.setText("")
+                return self.comp.say("Je n'arrive pas à ouvrir ce manga : "
+                                     + (str(pages)[:120] if isinstance(pages, Exception) else "aucune image dedans."))
+            self.manga_path = path
+            st = load_state().get("livres", {}).get(path, {})
+            self.manga.set_pages(pages, int(st.get("page", 0)), Path(path).stem)
+            self.manga.setFocus()
+            self.status.setText(f"{len(pages)} pages")
+            if st:
+                self.comp.say("On reprend ton manga là où tu t'étais arrêté.")
+            else:
+                self.comp.say("Bonne lecture ! Flèches, molette ou clic sur les bords pour tourner les pages.")
+
+        def _manga_page(self, i):
+            if not self.manga_path:
+                return
+            st = load_state()
+            st.setdefault("livres", {})[self.manga_path] = {
+                "titre": Path(self.manga_path).stem, "page": i, "manga": True, "date": time.time(),
+                "progres": round((i + 1) / max(1, len(self.manga.pages)), 4)}
+            st["dernier"] = self.manga_path
+            save_state(st)
+
         def _library_menu(self):
             m = QMenu(self)
             books = recent_books()
@@ -570,6 +763,7 @@ def make_window(comp):
                     pos = k + len(s)
                 text += p
             self.text.setPlainText(text)
+            self.livre.set_texte(text, title)
             self.toc.blockSignals(True)
             self.toc.setCurrentRow(c)
             self.toc.blockSignals(False)
@@ -629,6 +823,7 @@ def make_window(comp):
             sel.cursor = cur
             sel.format = fmt
             self.text.setExtraSelections([sel])
+            self.livre.surligner(a, b)
             c2 = self.text.textCursor()
             c2.setPosition(a)
             self.text.setTextCursor(c2)
@@ -681,6 +876,8 @@ def make_window(comp):
 
         def _set_size(self, size):
             self.size = size
+            if hasattr(self, "livre"):
+                self.livre.set_taille(size)
             self.text.setStyleSheet(f"QTextEdit {{ font-size: {size:.0f}pt; font-family: serif; background: #fff; "
                                     f"border: 1px solid #f1dfe8; border-radius: 10px; padding: 18px; }}")
 
