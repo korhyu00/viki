@@ -44,7 +44,8 @@ VALEUR = {1: 2, 2: 6, 3: 20}
 # ------------------------------------------------------------------ le personnage sans arme, en pose (pêche, feu de camp)
 def _avatar_dessine(comp, pose, tenue=""):
     """Redessine le personnage dessiné (Viki manga, Brasier, ceux des extensions) SANS son arme, dans une pose :
-    « peche » (il tient la canne), « feu » (une guimauve sur un bâton), « boit » (une tasse), « dort ».
+    « peche » (il tient la canne à deux mains), « feu » (une guimauve sur un bâton), « boit » (une tasse), « dort ».
+    Avec « _assis » au bout (« peche_assis »…), il est assis en tailleur, posé tranquille.
     Renvoie (QPixmap, {point: (fx, fy)}) — les points en fraction de l'image — ou None si ce n'est pas un dessin."""
     import sys as _sys
     from PyQt6.QtGui import QImage, QPixmap
@@ -68,6 +69,8 @@ def _avatar_dessine(comp, pose, tenue=""):
     for i in range(60):
         d.animer(e, 100 + i * 0.05)
     d.vu = 100.0
+    assis = pose.endswith("_assis")
+    pose = pose.replace("_assis", "")
     LW, LH = 1000, 1500                                   # plus large que le personnage : la canne dépasse
     img = QImage(LW, LH, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(Qt.GlobalColor.transparent)
@@ -77,8 +80,17 @@ def _avatar_dessine(comp, pose, tenue=""):
     p.translate(L_ / 2, H_)
     p.scale(0.9, 0.9)
     p.translate(-L_ / 2, -H_)
+    if assis:
+        p.translate(0, 330)                               # assis par terre : tout le corps descend
     T = p.transform()
     A = d.articulations()
+    if assis:                                             # les jambes croisées en tailleur
+        b = A["bassin"]
+        for c, s_ in (("g", -1), ("d", 1)):
+            h_ = A["hanche_" + c]
+            g_ = QPointF(h_.x() + s_ * 205, h_.y() + 150)
+            A["genou_" + c] = g_
+            A["pied_" + c] = QPointF(b.x() - s_ * 45, g_.y() + 40)
     ep = A["ep_d"]
     pts = {}
 
@@ -88,17 +100,23 @@ def _avatar_dessine(comp, pose, tenue=""):
         A["coude_d"], A["main_d"] = co, m
         A["ang_main_d"] = math.degrees(math.atan2(dx2, dy2))
         return m
-    if pose == "peche":                                   # la canne tenue à une main, pointée vers le lac
-        m = bras(40, 150, 110, -90)
-        u = QPointF(0.55, -0.835)
-        bout = QPointF(m.x() + u.x() * 560, m.y() + u.y() * 560)
-        p.setPen(QPen(QColor("#3b2418"), 11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(m.x() - u.x() * 90, m.y() - u.y() * 90), bout)
-        p.setPen(QPen(QColor("#111111"), 3))
-        p.setBrush(QColor("#c9c9d4"))
-        p.drawEllipse(QPointF(m.x() - u.x() * 50 + 14, m.y() - u.y() * 50), 16, 16)       # le moulinet
+    canne = None
+    if pose == "peche":                                   # la canne tenue à deux mains, devant lui, vers le lac
+        b = A["bassin"]
+        u = QPointF(0.6, -0.8)
+        mg = QPointF(b.x() + 10, b.y() - 70)              # la main du bas, sur la poignée
+        md = QPointF(mg.x() + u.x() * 150, mg.y() + u.y() * 150)   # la main du haut
+        eg, ed = A["ep_g"], A["ep_d"]
+        cg = QPointF(eg.x() - 25, (eg.y() + mg.y()) / 2 + 40)
+        cd = QPointF(ed.x() + 85, (ed.y() + md.y()) / 2 + 40)
+        A["coude_g"], A["main_g"] = cg, mg
+        A["coude_d"], A["main_d"] = cd, md
+        A["ang_main_g"] = math.degrees(math.atan2(mg.x() - cg.x(), mg.y() - cg.y()))
+        A["ang_main_d"] = math.degrees(math.atan2(md.x() - cd.x(), md.y() - cd.y()))
+        bout = QPointF(mg.x() + u.x() * 640, mg.y() + u.y() * 640)
+        canne = (QPointF(mg.x() - u.x() * 70, mg.y() - u.y() * 70), bout, u, mg, md)
         pts["bout"] = bout
-        pts["main"] = m
+        pts["main"] = md
     elif pose == "feu":                                   # une guimauve à griller, bâton vers le feu
         m = bras(50, 140, 100, 40)
         u = QPointF(0.84, 0.54)
@@ -122,6 +140,22 @@ def _avatar_dessine(comp, pose, tenue=""):
         p.end()
         return None
     p.restore()
+    if canne is not None:                                 # la canne devant lui, les deux mains par-dessus
+        a0, bout, u, mg, md = canne
+        p.setPen(QPen(QColor("#111111"), 15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(a0, bout)
+        p.setPen(QPen(QColor("#3b2418"), 10, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(a0, bout)
+        p.setPen(QPen(QColor("#2a2a2a"), 18, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(a0, QPointF(mg.x() + u.x() * 40, mg.y() + u.y() * 40))      # la poignée en liège sombre
+        p.setPen(QPen(QColor("#111111"), 4))
+        p.setBrush(QColor("#c9c9d4"))
+        p.drawEllipse(QPointF(mg.x() + u.x() * 75 + 16, mg.y() + u.y() * 75 + 10), 20, 20)   # le moulinet
+        for c in ("g", "d"):
+            try:
+                d.main(p, A["main_" + c], A["ang_main_" + c], None)
+            except Exception:
+                pass
     if pose == "boit":                                    # la tasse fumante, devant la main
         m = pts["main"]
         p.setPen(QPen(QColor("#111111"), 5))
@@ -307,6 +341,7 @@ class Lac(QWidget):
         self.prise = ""
         self.avatar = avatar             # Viki, assise sur la berge avec sa canne
         self.poses = {}                  # pose -> (image sans arme, points) pour les personnages dessinés
+        self.graine_pose = random.uniform(0, 200)
         self.v_etat, self.v_t0, self.v_prise = "attente", time.monotonic(), ""
         self.cible = QPointF(0.55, 0.66)
         self.bouchon = QPointF(self.cible)
@@ -379,7 +414,7 @@ class Lac(QWidget):
         porte.closeSubpath()
         p.drawPath(porte)
         # où est le feu (au bout du bâton de la pose « feu »)
-        pf = self.poses.get("feu")
+        pf = self.poses.get("feu_assis") or self.poses.get("feu")
         if pf:
             pm_w = ph * pf[0].width() / max(1, pf[0].height())
             fx = x0 + pf[1].get("bout", (0.75, 0.6))[0] * pm_w
@@ -396,7 +431,7 @@ class Lac(QWidget):
         p.setBrush(halo)
         p.drawEllipse(QPointF(fx, fy - 10), w * 0.22, h * 0.3)
         # le personnage
-        pose = self.poses.get(act) or self.poses.get("feu")
+        pose = self.poses.get(act + "_assis") or self.poses.get(act) or pf
         if pose:
             pm = pose[0].scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
             if act == "dort":                              # il respire doucement en dormant
@@ -881,7 +916,9 @@ class Lac(QWidget):
             main = QPointF(w * 0.13, h * 0.52)
             canne = None
             ph = h * 0.46
-            pose = self.poses.get("peche")
+            # debout un moment, puis assis en tailleur longtemps, tranquille
+            assis = (now + self.graine_pose) % 200.0 > 50.0
+            pose = self.poses.get("peche_assis" if assis else "peche") or self.poses.get("peche")
             if pose:                                      # dessinée sans arme, la canne à la main
                 pm = pose[0].scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
                 x0, y0 = w * 0.01, h * 0.84 - ph
@@ -2095,7 +2132,7 @@ class Detente(QWidget):
         """Le personnage sans arme : la canne à la main, ou au coin du feu (guimauve, tasse, dodo)."""
         poses = {}
         tenue = getattr(self.comp, "outfit", "") or ""
-        for k in ("peche", "feu", "boit", "dort"):
+        for k in ("peche", "peche_assis", "feu_assis", "boit_assis", "dort_assis"):
             try:
                 r = _avatar_dessine(self.comp, k, tenue if isinstance(tenue, str) else "")
             except Exception:
