@@ -413,6 +413,33 @@ class SalonWin(ServicesWin):
             titre.setText(tr("📺 Salon"))
         self.resize(800, 640)
 
+    def _cinema(self, v):
+        """🎬 Au cinéma : sorties de la semaine, agenda, actu ciné et séances près de chez toi."""
+        if not hasattr(self.comp, "open_cine"):
+            return
+        h = QHBoxLayout()
+        s = QLabel("🎬  " + tr("Au cinéma"))
+        s.setObjectName("section")
+        h.addWidget(s)
+        h.addStretch()
+        v.addLayout(h)
+        rang = QHBoxLayout()
+        rang.setSpacing(10)
+        for k, lab, aide in (("semaine", "🎟️  " + tr("Sorties de la semaine"), tr("Les films sortis cette semaine")),
+                             ("agenda", "📅  " + tr("Agenda des sorties"), tr("Les prochains films, par date")),
+                             ("actu", "📰  " + tr("Actu ciné"), tr("Les nouvelles du cinéma")),
+                             ("seances", "🍿  " + tr("Séances près de toi"), tr("Les films à l'affiche dans ta ville"))):
+            b = QPushButton(lab)
+            b.setMinimumHeight(54)
+            b.setStyleSheet("QPushButton { background: rgba(229,72,77,0.16); border: 1px solid rgba(229,72,77,0.45); "
+                            "border-radius: 14px; padding: 8px 12px; font-weight: 600; } "
+                            "QPushButton:hover { background: rgba(229,72,77,0.30); }")
+            b.setToolTip(aide + " — " + tr("recherche sur le web quand tu cliques"))
+            b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            b.clicked.connect(lambda _c=False, kk=k: self.comp.open_cine(kk))
+            rang.addWidget(b, 1)
+        v.addLayout(rang)
+
     def _avant(self, v):
         import datetime
         try:
@@ -437,6 +464,7 @@ class SalonWin(ServicesWin):
             vide.setObjectName("aide")
             vide.setWordWrap(True)
             v.addWidget(vide)
+            self._cinema(v)
             return
         aff = _Affiches(self.C)
         rang = QHBoxLayout()
@@ -481,3 +509,4 @@ class SalonWin(ServicesWin):
         sc.setWidget(boite)
         sc.setFixedHeight(146)
         v.addWidget(sc)
+        self._cinema(v)

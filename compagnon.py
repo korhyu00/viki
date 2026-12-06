@@ -17351,6 +17351,18 @@ class Companion(QWidget):
         except Exception as e:
             log_error("sorties", e)
 
+    def open_cine(self, cat=None):
+        """🎬 Le cinéma : sorties de la semaine, agenda des prochaines sorties, actu ciné, séances près de toi."""
+        pos = self.cfg.get("position") or {}
+        ville = self.cfg.get("meteo_ville", "") or pos.get("ville", "") or pos.get("nom", "")
+        ville = re.sub(r"\s*\(.*\)$", "", str(ville)).split(",")[0].strip()
+        try:
+            import sorties
+            sorties.ouvrir(self, ville, mode="cine", cat0=cat)
+            self.say("Je regarde ce qui se passe au cinéma ! 🎬")
+        except Exception as e:
+            log_error("cinéma", e)
+
     def last_nearby_again(self):
         req = getattr(self, "_last_nearby", None) or {"kind": "restaurant", "cuisine": None, "near": ""}
         self.nearby(dict(req, near=""))
