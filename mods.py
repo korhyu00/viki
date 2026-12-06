@@ -365,6 +365,9 @@ class API:
 
     # parler
     def dire(self, texte):
+        # 🤫 au démarrage de Viki, les mods ne s'annoncent pas (« mod activé… ») : elle reste tranquille
+        if time.monotonic() < getattr(self._c, "_mods_calme_jusqua", 0) and not self._c.cfg.get("mods_annonces"):
+            return
         self._c.say(str(texte))
 
     def demander_ia(self, question, quand_fini):
@@ -469,6 +472,7 @@ def desactiver_code(mid):
 
 def demarrer(comp):
     """Au lancement de Viki : charge le code des mods actifs que tu as autorisés."""
+    comp._mods_calme_jusqua = time.monotonic() + 10       # leurs messages de bienvenue restent muets
     for m in actifs(comp.cfg):
         if m["code"]:
             activer_code(comp, m)

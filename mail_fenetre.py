@@ -164,6 +164,62 @@ def avatar(m, d=34):
     return l
 
 
+class VueMail(QTextBrowser):
+    """Le mail en HTML, avec ses images : celles qui sont DANS le mail s'affichent tout de suite ;
+    celles d'internet seulement si tu cliques « Afficher les images » (sinon, rien n'est téléchargé)."""
+
+    def __init__(self):
+        super().__init__()
+        self.cid = {}          # cid -> QImage
+        self.web = {}          # url -> QImage (téléchargées à ta demande)
+        self.html_mode = False
+
+    def loadResource(self, typ, url):
+        from PyQt6.QtGui import QImage, QTextDocument
+        if typ == QTextDocument.ResourceType.ImageResource.value or typ == QTextDocument.ResourceType.ImageResource:
+            u = url.toString()
+            img = None
+            if u.lower().startswith("cid:"):
+                img = self.cid.get(u[4:].strip("<>"))
+            elif u.lower().startswith(("http://", "https://", "//")):
+                img = self.web.get(u if not u.startswith("//") else "https:" + u)
+                if img is None:
+                    return QImage()                    # pas téléchargée : rien (et pas de pistage)
+            if img is not None:
+                lim = max(200, self.viewport().width() - 40)
+                if img.width() > lim:
+                    img = img.scaledToWidth(lim, Qt.TransformationMode.SmoothTransformation)
+                return img
+            return QImage()
+        return super().loadResource(typ, url)
+
+
+IMG_WEB_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']?((?:https?:)?//[^"'\s>]+)""", re.I)
+
+
+def html_propre(h):
+    h = re.sub(r"(?is)<(script|iframe|object|embed|form)\b.*?</\1>", "", h)
+    h = re.sub(r"(?is)<(meta|link|base)\b[^>]*>", "", h)
+    return h
+
+
+def telecharger_images(urls, maxi=40, octets=4_000_000):
+    """Télécharge les images d'un mail (seulement quand tu le demandes) -> {url: octets}."""
+    import urllib.request
+    out = {}
+    for u in list(dict.fromkeys(urls))[:maxi]:
+        try:
+            v = u if not u.startswith("//") else "https:" + u
+            rq = urllib.request.Request(v, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Viki"})
+            with urllib.request.urlopen(rq, timeout=12) as r:
+                data = r.read(octets + 1)
+            if len(data) <= octets:
+                out[v] = data
+        except Exception:
+            pass
+    return out
+
+
 class Case(QFrame):
     """Un mail cliquable (carte, ligne ou enveloppe)."""
 
@@ -310,9 +366,24 @@ class MailWindow(QWidget):
         self.entete.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.entete.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         pv.addWidget(self.entete)
-        self.view = QTextBrowser()
+        self.complets = {}                           # uid -> mail entier (HTML, images)
+        self.barre_img = QFrame()
+        bi = QHBoxLayout(self.barre_img)
+        bi.setContentsMargins(8, 4, 8, 4)
+        self.img_txt = _L()
+        self.img_txt.setStyleSheet("color:#8d7482; font-size:12px;")
+        bi.addWidget(self.img_txt, 1)
+        self.b_img = QPushButton("🖼️ " + tr("Afficher les images"))
+        self.b_img.setToolTip(tr("Les images de ce mail sont sur internet : les afficher les télécharge "
+                                 "(l'expéditeur peut alors savoir que tu l'as ouvert)."))
+        self.b_img.clicked.connect(self._images_web)
+        bi.addWidget(self.b_img)
+        self.barre_img.hide()
+        pv.addWidget(self.barre_img)
+        self.view = VueMail()
         self.view.setOpenExternalLinks(False)
         self.view.setOpenLinks(False)
+        self.view.anchorClicked.connect(self._lien)
         from PyQt6.QtGui import QTextOption
         self.view.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         pv.addWidget(self.view, 1)
@@ -333,7 +404,7 @@ class MailWindow(QWidget):
         """Le thème de l'appli ne repeint pas cette fenêtre : elle a ses propres couleurs (le thème des mails)."""
         for w in [self] + self.findChildren(QWidget):
             w.setProperty("sans_theme", True)
-            if w is self:
+            if w is self or w is getattr(self, "view", None):   # le mail garde sa feuille à lui
                 continue
             ss = w.styleSheet()
             if ss and ss != w.property("th_ss"):          # une feuille de style neuve : c'est l'originale (rose)
@@ -453,7 +524,95 @@ class MailWindow(QWidget):
             f"<span style='background:{et[2]}; color:{et[3]}'>&nbsp;{et[1]} {html.escape(tr(et[0]))}&nbsp;</span>")
         txt = nettoyer(m.get("texte") or "") or tr("(pas de texte)")
         self._marquer()
+        self._mode_texte()
         self.view.setHtml("<div style='line-height:150%'>" + html.escape(txt).replace("\n", "<br>") + "</div>")
+        self.barre_img.hide()
+        uid = m.get("uid")
+        if uid in self.complets:
+            return self._afficher_complet(uid)
+        if not m.get("demo"):
+            s_ = mails.load()
+
+            def fini(r, u=uid):
+                if isinstance(r, Exception) or not r:
+                    return
+                self.complets[u] = r
+                if self.cur() is not None and self.cur().get("uid") == u:
+                    self._afficher_complet(u)
+            self.comp._bg(lambda: mails.complet(s_, uid), fini)
+
+    # ---------- 🖼️ le mail en vrai, avec ses images
+    def _mode_texte(self):
+        self.view.html_mode = False
+        self.view.setStyleSheet("")
+
+    def _afficher_complet(self, uid):
+        from PyQt6.QtGui import QImage
+        r = self.complets.get(uid) or {}
+        h = r.get("html") or ""
+        cid = {}
+        for k, (data, _t) in (r.get("images") or {}).items():
+            img = QImage.fromData(data)
+            if not img.isNull():
+                cid[k] = img
+        self.view.cid = cid
+        self.view.web = r.get("web_img") or {}
+        pieces = [(n, d) for n, d, _t in (r.get("pieces") or [])]
+        if not h and not pieces:
+            return
+        if not h:
+            h = "<div>" + html.escape(nettoyer(r.get("texte") or "")).replace("\n", "<br>") + "</div>"
+        # les images jointes (pas dans le texte) : en bas, comme des photos posées sur la lettre
+        for k, (n, d) in enumerate(pieces[:12]):
+            img = QImage.fromData(d)
+            if not img.isNull():
+                cle = f"piece{k}"
+                self.view.cid[cle] = img
+                h += f"<p style='margin-top:14px'><img src='cid:{cle}'><br><small>📎 {html.escape(n)}</small></p>"
+        web = IMG_WEB_RE.findall(h)
+        manquent = [u for u in web if (u if not u.startswith("//") else "https:" + u) not in self.view.web]
+        if manquent and not r.get("web_img"):
+            self.img_txt.setText(f"🖼️ {len(set(manquent))} " + tr("image(s) sur internet, pas encore affichées."))
+            self.barre_img.show()
+        else:
+            self.barre_img.hide()
+        # sur une feuille claire : les mails HTML sont dessinés pour un fond blanc
+        self.view.html_mode = True
+        self.view.setStyleSheet("QTextBrowser { background:#fefefe; color:#202020; border-radius:10px; padding:6px; }")
+        self.view.document().clear()
+        self.view.setHtml(html_propre(h))
+
+    def _images_web(self):
+        m = self.cur()
+        if not m:
+            return
+        uid = m.get("uid")
+        r = self.complets.get(uid) or {}
+        urls = IMG_WEB_RE.findall(r.get("html") or "")
+        if not urls:
+            return
+        self.b_img.setEnabled(False)
+        self.img_txt.setText(tr("Je télécharge les images…"))
+
+        def fini(res, u=uid):
+            from PyQt6.QtGui import QImage
+            self.b_img.setEnabled(True)
+            if isinstance(res, Exception):
+                return self.img_txt.setText(tr("Je n'ai pas pu télécharger les images."))
+            web = {}
+            for url, data in res.items():
+                img = QImage.fromData(data)
+                if not img.isNull():
+                    web[url] = img
+            self.complets.setdefault(u, {})["web_img"] = web
+            if self.cur() is not None and self.cur().get("uid") == u:
+                self._afficher_complet(u)
+        self.comp._bg(lambda: telecharger_images(urls), fini)
+
+    def _lien(self, url):
+        u = url.toString()
+        if u.lower().startswith(("http://", "https://", "mailto:")):
+            QDesktopServices.openUrl(url)
 
     def cur(self):
         return self.items[self.cur_i] if 0 <= self.cur_i < len(self.items) else None
@@ -507,7 +666,7 @@ def demo(comp):
     """Pour les tests : quelques faux mails."""
     items = [
         {"de": "Léa Martin", "adresse": "lea@example.org", "sujet": "Ce soir, ciné ?", "date": "dim. 6 déc. 18:42",
-         "texte": "Salut ! On va voir le film à 21 h, tu viens avec nous ? Dis-moi vite.", "uid": 1},
+         "texte": "Salut ! On va voir le film à 21 h, tu viens avec nous ? Dis-moi vite.", "uid": 1, "demo": True},
         {"de": "Colis express", "adresse": "suivi@colis.example", "sujet": "Ton colis arrive demain",
          "date": "dim. 6 déc. 17:10", "texte": "Ta commande est en route. Livraison entre 9 h et 13 h.", "uid": 2},
         {"de": "Julien B.", "adresse": "julien@boulot.example", "sujet": "Planning de la semaine",

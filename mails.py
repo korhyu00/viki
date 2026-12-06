@@ -261,3 +261,43 @@ def max_uid(s):
             im.logout()
         except Exception:
             pass
+
+
+def complet(s, uid, max_octets=20_000_000):
+    """Le mail entier, pour l'afficher joliment : {"html", "texte", "images": {cid: (octets, type)},
+    "pieces": [(nom, octets, type)]} — les images jointes ou intégrées, sans rien télécharger d'internet."""
+    im = connect(s)
+    try:
+        im.select("INBOX", readonly=True)                    # readonly : l'ouvrir ne le marque pas comme lu
+        typ, msgdata = im.uid("fetch", str(uid), f"(BODY.PEEK[]<0.{int(max_octets)}>)")
+        raw = next((x[1] for x in msgdata or [] if isinstance(x, tuple)), b"")
+    finally:
+        try:
+            im.logout()
+        except Exception:
+            pass
+    msg = email.message_from_bytes(raw or b"")
+    html, images, pieces = "", {}, []
+    for p in (msg.walk() if msg.is_multipart() else [msg]):
+        ct = p.get_content_type()
+        if p.is_multipart():
+            continue
+        try:
+            payload = p.get_payload(decode=True) or b""
+        except Exception:
+            payload = b""
+        cid = (p.get("Content-ID") or "").strip().strip("<>")
+        if ct.startswith("image/") and payload:
+            nom = _decode(p.get_filename() or "") or (cid or "image")
+            if cid:
+                images[cid] = (payload, ct)
+            if p.get_content_disposition() == "attachment" or not cid:
+                pieces.append((nom, payload, ct))
+            continue
+        if ct == "text/html" and not html and p.get_content_disposition() != "attachment":
+            cs = p.get_content_charset() or "utf-8"
+            try:
+                html = payload.decode(cs, "replace")
+            except LookupError:
+                html = payload.decode("utf-8", "replace")
+    return {"html": html, "texte": _body_text(msg, limit=20000), "images": images, "pieces": pieces}
