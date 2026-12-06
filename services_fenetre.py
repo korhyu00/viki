@@ -425,16 +425,16 @@ class SalonWin(ServicesWin):
         v.addLayout(h)
         rang = QHBoxLayout()
         rang.setSpacing(10)
-        for k, lab, aide in (("semaine", "🎟️  " + tr("Sorties de la semaine"), tr("Les films sortis cette semaine")),
-                             ("agenda", "📅  " + tr("Agenda des sorties"), tr("Les prochains films, par date")),
+        for k, lab, aide in (("affiche", "🎟️  " + tr("À l'affiche"), tr("Les affiches des films en salle")),
+                             ("bientot", "📅  " + tr("Bientôt"), tr("Les prochaines sorties, mercredi par mercredi")),
                              ("actu", "📰  " + tr("Actu ciné"), tr("Les nouvelles du cinéma")),
-                             ("seances", "🍿  " + tr("Séances près de toi"), tr("Les films à l'affiche dans ta ville"))):
+                             ("seances", "🍿  " + tr("Séances"), tr("Les cinémas près de chez toi"))):
             b = QPushButton(lab)
             b.setMinimumHeight(54)
             b.setStyleSheet("QPushButton { background: rgba(229,72,77,0.16); border: 1px solid rgba(229,72,77,0.45); "
                             "border-radius: 14px; padding: 8px 12px; font-weight: 600; } "
                             "QPushButton:hover { background: rgba(229,72,77,0.30); }")
-            b.setToolTip(aide + " — " + tr("recherche sur le web quand tu cliques"))
+            b.setToolTip(aide)
             b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             b.clicked.connect(lambda _c=False, kk=k: self.comp.open_cine(kk))
             rang.addWidget(b, 1)

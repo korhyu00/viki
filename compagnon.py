@@ -17357,9 +17357,9 @@ class Companion(QWidget):
         ville = self.cfg.get("meteo_ville", "") or pos.get("ville", "") or pos.get("nom", "")
         ville = re.sub(r"\s*\(.*\)$", "", str(ville)).split(",")[0].strip()
         try:
-            import sorties
-            sorties.ouvrir(self, ville, mode="cine", cat0=cat)
-            self.say("Je regarde ce qui se passe au cinéma ! 🎬")
+            import cinema                             # 🎬 affiches + programme rangé par date
+            cinema.ouvrir(self, cat or "affiche")
+            self.say("Je regarde ce qui passe au cinéma ! 🎬")
         except Exception as e:
             log_error("cinéma", e)
 
