@@ -87,7 +87,7 @@ def activer(viki):
 
     def choix(nom):
         v = (R.get("armes") or {}).get(nom)
-        return None if v is None else v
+        return "" if v is None else v             # mains libres au démarrage, tant qu'on n'a rien choisi
 
     viki.ajouter_type_personnage("dessine", lambda dossier, fiche: B.Rendu(viki.compagnon, dossier, fiche,
                                                                             choix_arme=choix, classes=tous))
@@ -105,8 +105,8 @@ def activer(viki):
             viki.dire("Les armes, c'est pour les personnages déjantés : choisis-en un dans la galerie !")
             return
         R.setdefault("armes", {})
-        if arme is None:
-            R["armes"].pop(nom, None)
+        if arme is None:                          # « son arme à lui / elle » : choisie exprès
+            R["armes"][nom] = cls.arme_defaut
         else:
             R["armes"][nom] = arme
         viki.sauver()
