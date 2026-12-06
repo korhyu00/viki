@@ -15,7 +15,7 @@ import time
 import wave
 
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF
-from PyQt6.QtGui import (QColor, QPainter, QPen, QFont, QCursor, QPainterPath, QLinearGradient, QRadialGradient, QBrush,
+from PyQt6.QtGui import (QColor, QPainter, QPen, QFont, QCursor, QPainterPath, QLinearGradient, QBrush,
                          QFontMetricsF)
 from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QSizePolicy
 
@@ -119,6 +119,153 @@ EXOS = {
                              "Descends tant que ton dos reste droit."]),
 }
 
+EXOS["curl_bouteilles"] = dict(EXOS["curl"], nom="Curl (bouteilles d'eau)", materiel="bouteilles")
+# exercices montrés de profil (sport_profil.py) : x va de 0 (départ) à 1 (effort)
+_P = dict(vue="profil", materiel="", a={}, b={})
+EXOS.update({
+    "squat": dict(_P, nom="Squat", tempo=(2.0, 0.4, 2.0, 0.6),
+                  conseils=["Hanches en arrière, comme pour t'asseoir.", "Genoux au-dessus des pieds, talons au sol.",
+                            "Dos droit, descends seulement tant que c'est confortable."]),
+    "fente": dict(_P, nom="Fente avant", tempo=(2.0, 0.4, 2.0, 0.6), cotes=True,
+                  conseils=["On descend droit, le buste reste vertical.", "Le genou avant reste au-dessus du pied.",
+                            "Le genou arrière descend vers le sol sans le toucher."]),
+    "pont": dict(_P, nom="Pont fessier", tempo=(1.6, 1.0, 2.0, 0.6),
+                 conseils=["Pieds à plat, écartés comme les hanches.", "Serre les fessiers en montant.",
+                           "Monte jusqu'à la ligne épaules-genoux, pas plus : ne cambre pas."]),
+    "rdl": dict(_P, nom="Soulevé de terre roumain", tempo=(2.0, 0.4, 2.0, 0.6),
+                conseils=["Les hanches partent en arrière, genoux un peu fléchis.", "Dos plat du début à la fin.",
+                          "Les poids glissent le long des jambes. Prends léger pour apprendre."]),
+    "pompe_inclinee": dict(_P, nom="Pompes inclinées (chaise)", tempo=(2.0, 0.3, 1.6, 0.5),
+                           conseils=["La chaise est calée contre un mur, elle ne doit pas bouger.",
+                                     "Corps gainé en ligne droite, des épaules aux talons.", "Coudes à 45° du corps, pas écartés."]),
+    "pompe_genoux": dict(_P, nom="Pompes sur les genoux", tempo=(2.0, 0.3, 1.6, 0.5),
+                         conseils=["Mains un peu plus larges que les épaules.", "Ligne droite des épaules aux genoux.",
+                                   "La poitrine descend entre les mains, expire en poussant."]),
+    "pompe": dict(_P, nom="Pompes", tempo=(2.0, 0.3, 1.6, 0.5),
+                  conseils=["Ventre et fessiers serrés : le corps ne s'affaisse pas.", "Coudes à 45° du corps.",
+                            "Trop dur ? Passe sur les genoux, c'est très bien aussi."]),
+    "couche": dict(_P, nom="Développé couché haltères", tempo=(2.0, 0.3, 1.6, 0.5),
+                   conseils=["Pieds à plat au sol, dos bien posé sur le banc.", "Pousse vers le plafond sans verrouiller les coudes.",
+                             "Redescends lentement, haltères au niveau de la poitrine."]),
+    "rowing": dict(_P, nom="Rowing un bras (appui banc)", tempo=(1.6, 0.6, 2.0, 0.4), cotes=True,
+                   conseils=["Un genou et une main sur le banc, dos plat.", "Le coude monte le long du corps, la main vers la hanche.",
+                             "Ne tourne pas le buste pour tirer."]),
+    "planche": dict(_P, nom="Gainage (planche)", tempo=(2.0, 0.0, 2.0, 0.0), duree=True,
+                    conseils=["Ligne droite des épaules aux chevilles.", "Ne retiens pas ta respiration.",
+                              "Les fesses ne montent pas, le ventre ne tombe pas."]),
+    "genoux": dict(_P, nom="Montées de genoux", tempo=(0.4, 0.0, 0.4, 0.0), duree=True,
+                   conseils=["Le genou monte à hauteur de hanche.", "Reste léger sur l'avant du pied.",
+                             "Trop intense ? Marche sur place en montant les genoux."]),
+})
+EXOS["rowing"]["materiel_txt"] = EXOS["couche"]["materiel_txt"] = "banc+halteres"
+
+# Les zones du corps, et pour chacune les exercices : (exo, lieux, niveau mini, niveau maxi). Les plus complets d'abord.
+ZONES = {
+    "jambes": "Jambes", "fessiers": "Fessiers", "pectoraux": "Pectoraux", "dos": "Dos", "epaules": "Épaules",
+    "bras": "Bras", "abdos": "Abdos & gainage", "cardio": "Cardio doux", "tout": "Corps entier",
+}
+N_NIV = {"doux": 0, "normal": 1, "costaud": 2}
+CATALOGUE = {
+    "jambes": [("squat_chaise", "maison", 0, 0), ("squat", "maison salle", 1, 2), ("goblet", "salle", 1, 2),
+               ("fente", "maison salle", 1, 2), ("fente_cote", "maison salle", 0, 2)],
+    "fessiers": [("pont", "maison salle", 0, 2), ("rdl", "salle", 1, 2), ("fente_cote", "maison salle", 0, 2),
+                 ("squat", "maison salle", 1, 2)],
+    "pectoraux": [("couche", "salle", 0, 2), ("pompe_inclinee", "maison", 0, 1), ("pompe_genoux", "maison salle", 0, 1),
+                  ("pompe", "maison salle", 2, 2)],
+    "dos": [("rowing", "maison salle", 0, 2), ("rdl", "salle", 1, 2)],
+    "epaules": [("press_bouteilles", "maison", 0, 2), ("press_assis", "salle", 0, 2), ("lateral_bouteilles", "maison", 0, 2),
+                ("lateral", "salle", 0, 2)],
+    "bras": [("curl_bouteilles", "maison", 0, 2), ("curl", "salle", 0, 2), ("pompe_genoux", "maison salle", 0, 1)],
+    "abdos": [("planche", "maison salle", 0, 2), ("pont", "maison salle", 0, 2)],
+    "cardio": [("genoux", "maison salle", 0, 2), ("jumping", "maison salle", 1, 2)],
+}
+ORDRE_TOUT = ["jambes", "pectoraux", "dos", "fessiers", "epaules", "abdos"]
+# Ce que disent les guides (ACSM, NHS) : 8 à 12 répétitions lentes, 1 à 3 séries, 1 à 1 min 30 de repos.
+DOSAGE = {"doux": dict(series=2, reps=8, repos=75, tenue=20, cardio=30),
+          "normal": dict(series=3, reps=10, repos=60, tenue=30, cardio=40),
+          "costaud": dict(series=3, reps=12, repos=60, tenue=40, cardio=45)}
+ECHAUFFEMENT = [("etirement", 30), ("genoux", 40)]
+RETOUR_CALME = [("etirement", 40)]
+
+
+def exos_zone(z, lieu, niveau):
+    n = N_NIV.get(niveau, 1)
+    return [e for e, lieux, mn, mx in CATALOGUE.get(z, []) if lieu in lieux.split() and mn <= n <= mx]
+
+
+def _bloc(exo, niveau):
+    """Les séries d'un exercice : [(exo, reps ou secondes, repos après)]."""
+    D = DOSAGE.get(niveau, DOSAGE["normal"])
+    E = EXOS[exo]
+    if E.get("duree"):
+        n = D["cardio"] if exo in ("genoux", "jumping") else D["tenue"]
+    else:
+        n = D["reps"] * (2 if E.get("cotes") or E.get("alterne") else 1)
+    return [(exo, n, D["repos"])] * D["series"]
+
+
+def duree_bloc(bloc):
+    t = 0.0
+    for exo, n, repos in bloc:
+        t += (n if EXOS[exo].get("duree") else n * periode(exo)) + repos
+    return t
+
+
+def generer_seance(zones, lieu="maison", niveau="normal", minutes=20):
+    """Choisit les exercices des zones demandées et les doses selon le niveau, pour tenir à peu près dans la durée.
+    Renvoie (plan, liste des exercices choisis avec leur dosage)."""
+    zones = [z for z in zones if z in ZONES] or ["tout"]
+    if "tout" in zones:
+        zones = ORDRE_TOUT
+    budget = minutes * 60 - 120                  # échauffement + retour au calme
+    files = {z: exos_zone(z, lieu, niveau) for z in zones}
+    choisis, total = [], 0.0
+    tour = 0
+    while True:
+        ajout = False
+        for z in zones:
+            f = [e for e in files[z] if e not in choisis]
+            if len(files[z]) <= tour or not f:
+                continue
+            e = f[0]
+            d = duree_bloc(_bloc(e, niveau))
+            if choisis and total + d > budget:
+                continue
+            choisis.append(e)
+            total += d
+            ajout = True
+        tour += 1
+        if not ajout or tour > 6:
+            break
+    if not choisis:                                  # rien pour ces zones à cet endroit : un exercice du corps entier
+        choisis = exos_zone("jambes", lieu, niveau)[:1]
+    plan = [("echauffement", e, n) for e, n in ECHAUFFEMENT]
+    resume = []
+    for i, e in enumerate(choisis):
+        bloc = _bloc(e, niveau)
+        resume.append((e, len(bloc), bloc[0][1], bloc[0][2]))
+        for j, (exo, n, repos) in enumerate(bloc):
+            plan.append(("exo", exo, n))
+            if not (i == len(choisis) - 1 and j == len(bloc) - 1):
+                plan.append(("repos", None, repos if j < len(bloc) - 1 else max(30, repos - 15)))
+    plan += [("calme", e, n) for e, n in RETOUR_CALME]
+    return plan, resume
+
+
+def zones_recentes(log, heures=48):
+    """Les zones travaillées il y a moins de `heures` heures (pour laisser récupérer les muscles)."""
+    out = {}
+    maint = datetime.datetime.now()
+    for s in log or []:
+        try:
+            quand = datetime.datetime.fromisoformat(s.get("quand") or s["date"] + "T12:00")
+        except Exception:
+            continue
+        if (maint - quand).total_seconds() < heures * 3600:
+            for z in s.get("zones", []):
+                out[z] = quand
+    return out
+
 
 def periode(exo):
     return sum(EXOS[exo]["tempo"])
@@ -132,6 +279,11 @@ def pose(exo, t):
         jambes_ik(c, ecart)
         return c, 0.0, 0
     E = EXOS[exo]
+    if E.get("vue") == "profil":
+        c = dict(REPOS_POSE)
+        jambes_ik(c, c.pop("ecart"))
+        x, n = _tempo(t, *E["tempo"])
+        return c, x, n
     x, n = _tempo(t, *E["tempo"])
     a, b = E["a"], E["b"]
     c = {k: a.get(k, 0.0) + (b.get(k, a.get(k, 0.0)) - a.get(k, 0.0)) * x for k in set(a) | set(b)}
@@ -358,6 +510,8 @@ class Coach:
         self.d = self.r.d
         self.exo, self.t_exo, self.x = None, 0.0, 0.0
         self.content = False
+        self.dessin = dessin
+        self.miroir = False
         orig = self.d.ajuster_pose
 
         def aj(c, visage, e, t):
@@ -371,7 +525,30 @@ class Coach:
                 visage.update(yeux="joie", bouche="grand")
         self.d.ajuster_pose = aj
 
-    def dessiner(self, p, now, cx, bas, h, tenue=""):
+    def de_profil(self):
+        return bool(self.exo) and EXOS[self.exo].get("vue") == "profil"
+
+    def dessiner_profil(self, p, cx, bas, h, lieu):
+        import sport_profil as SPR
+        E = EXOS[self.exo]
+        if self.exo == "genoux":
+            per = periode(self.exo)
+            x = (self.t_exo % per) / per
+        elif self.exo == "planche":
+            x = 0.5 + 0.5 * math.sin(self.t_exo * 1.5)
+        else:
+            x, _n = _tempo(self.t_exo, *E["tempo"])
+        self.x = x
+        couche = self.exo in ("pont", "planche", "pompe", "pompe_genoux", "couche", "rowing", "pompe_inclinee")
+        k = h / (1250 if not couche else 1180)
+        dx = 60 * k if self.exo in ("pompe", "pompe_genoux", "planche", "pompe_inclinee") else 0
+        SPR.dessiner_exo(p, self.dessin, self.exo, x, cx + (-dx if self.miroir else dx), bas - 28, k, lieu, self.miroir,
+                         effort=0.3 if self.exo == "planche" else None)
+
+    def dessiner(self, p, now, cx, bas, h, tenue="", lieu="maison"):
+        if self.de_profil():
+            self.dessiner_profil(p, cx, bas, h, lieu)
+            return None
         self.c.outfit = {"_slug": tenue} if tenue else None
         pm = self.r.frame(now, int(h * self.PD.L / self.PD.H), h, 1.0)
         x0, y0 = cx - pm.width() / 2, bas - pm.height()
@@ -659,6 +836,7 @@ class Scene(QWidget):
         typ, exo, n = e
         self.coach.exo = exo if typ != "repos" else None
         self.coach.t_exo = 0.0
+        self.coach.miroir = False
         self.coach.content = False
         if typ == "repos":
             self.dire(tr("Repos ! Respire, bois une gorgée d'eau."), 3)
@@ -728,6 +906,12 @@ class Scene(QWidget):
                 jouer(self.fen.comp, "fin")
                 self.suivant()
             return
+        if E.get("cotes"):
+            moitie = self.reps >= n // 2
+            if moitie and not self.coach.miroir:
+                self.dire(tr("Change de côté !"), 2.5)
+                jouer(self.fen.comp, "sifflet", 0.4)
+            self.coach.miroir = moitie
         per = periode(exo)
         faites = int((self.t_etape - E["tempo"][0] - E["tempo"][1] * 0.5) // per) + 1 if self.t_etape > E["tempo"][0] else 0
         if faites > self.reps:
@@ -788,13 +972,13 @@ class Scene(QWidget):
         if brasier and self.a_aura > 0.02:
             p.fillRect(QRectF(0, 0, W0, H0), QColor(40, 70, 180, int(60 * self.a_aura)))
             aura(p, t, W0 / 2, 690, 120, self.a_aura)
-        self.coach.dessiner(p, self._now(), W0 / 2, 692, 580)
+        self.coach.dessiner(p, self._now(), W0 / 2, 692, 580, lieu=self.lieu)
         # --- le haut : nom de l'exercice
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(10, 8, 20, 185))
         p.drawRoundedRect(QRectF(24, 20, 560, 96), 22, 22)
         if self.compte > 0:
-            titre, sous = tr("Prépare-toi…"), tr("Mets-toi face à l'écran, de la place autour de toi")
+            titre, sous = tr("Prépare-toi…"), tr("Fais de la place autour de toi, un tapis si tu en as un")
         elif self.fini:
             titre, sous = tr("Séance terminée !"), ""
         elif e:
@@ -806,10 +990,28 @@ class Scene(QWidget):
             else:
                 titre = tr(EXOS[exo]["nom"])
                 sous = {"echauffement": tr("Échauffement"), "calme": tr("Retour au calme")}.get(typ, "")
-                nb_exo = sum(1 for x in self.plan if x[0] == "exo")
                 if typ == "exo":
-                    k = sum(1 for x in self.plan[:self.i + 1] if x[0] == "exo")
-                    sous = tr("Exercice") + f" {k}/{nb_exo}"
+                    blocs, k = [], 0
+                    for j, x in enumerate(self.plan):
+                        if x[0] == "exo" and (not blocs or blocs[-1] != x[1]):
+                            blocs.append(x[1])
+                        if j == self.i:
+                            k = len(blocs)
+                    serie = 1
+                    for y in reversed(self.plan[:self.i]):
+                        if y[0] == "exo":
+                            if y[1] != exo:
+                                break
+                            serie += 1
+                    reste = 0
+                    for y in self.plan[self.i + 1:]:
+                        if y[0] == "exo":
+                            if y[1] != exo:
+                                break
+                            reste += 1
+                    sous = tr("Exercice") + f" {k}/{len(blocs)}"
+                    if serie + reste > 1:
+                        sous += " · " + tr("Série") + f" {serie}/{serie + reste}"
         else:
             titre, sous = "", ""
         texte(p, titre, 48, 72, 40 if len(titre) < 26 else 30, contour=None)
@@ -929,14 +1131,113 @@ def niveau_xp(xp):
     return niv, xp, besoin
 
 
+# ================================================================== la carte du corps (clic sur les zones)
+class CarteCorps(QWidget):
+    """Deux silhouettes (de face, de dos) : un clic sur une zone la sélectionne ou la retire."""
+    COUL = {True: "#ff5fa8", False: "#4a4458"}
+
+    def __init__(self, fen):
+        super().__init__()
+        self.fen = fen
+        self.setFixedSize(300, 330)
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setMouseTracking(True)
+        self.survol = None
+        self.formes = []
+
+    def _zones(self):
+        """[(clé, QPainterPath)] dans le repère du widget."""
+        out = []
+
+        def rr(x, y, w, h, r=10):
+            q = QPainterPath()
+            q.addRoundedRect(QRectF(x - w / 2, y - h / 2, w, h), r, r)
+            return q
+
+        def el(x, y, w, h):
+            q = QPainterPath()
+            q.addEllipse(QRectF(x - w / 2, y - h / 2, w, h))
+            return q
+        for cx, face in ((78, True), (222, False)):
+            top = 10
+            for sg in (-1, 1):
+                out.append(("epaules", el(cx + sg * 41, top + 62, 28, 25)))
+            if face:
+                for sg in (-1, 1):
+                    out.append(("pectoraux", rr(cx + sg * 17, top + 75, 32, 28, 9)))
+                out.append(("abdos", rr(cx, top + 115, 38, 48, 8)))
+            else:
+                out.append(("dos", rr(cx, top + 88, 65, 60, 13)))
+                out.append(("fessiers", rr(cx, top + 131, 60, 32, 13)))
+            for sg in (-1, 1):
+                out.append(("bras", rr(cx + sg * 49, top + 95, 19, 50, 9)))
+                out.append(("jambes", rr(cx + sg * 19, top + 180, 28, 70, 12)))
+                out.append(("jambes", rr(cx + sg * 19, top + 247, 22, 60, 10)))
+        return out
+
+    def zone_en(self, pos):
+        for k, path in reversed(self._zones()):
+            if path.contains(QPointF(pos)):
+                return k
+        return None
+
+    def mouseMoveEvent(self, e):
+        z = self.zone_en(e.position())
+        if z != self.survol:
+            self.survol = z
+            self.setToolTip(tr(ZONES[z]) if z else "")
+            self.update()
+
+    def leaveEvent(self, _e):
+        self.survol = None
+        self.update()
+
+    def mousePressEvent(self, e):
+        z = self.zone_en(e.position())
+        if z:
+            self.fen.basculer_zone(z)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#262230"))
+        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 16, 16)
+        sel = set(self.fen.zones)
+        if "tout" in sel:
+            sel = set(ZONES)
+        for cx in (78, 222):
+            top = 10
+            p.setPen(QPen(QColor("#1a1424"), 2))
+            p.setBrush(QColor("#2e2938"))
+            p.drawEllipse(QRectF(cx - 18, top, 36, 40))
+            p.drawRoundedRect(QRectF(cx - 9, top + 38, 18, 14), 4, 4)
+            p.drawRoundedRect(QRectF(cx - 38, top + 48, 76, 98), 20, 20)
+            for sg in (-1, 1):
+                p.drawRoundedRect(QRectF(cx + sg * 52 - 8, top + 118, 16, 46), 8, 8)
+        for k, path in self._zones():
+            c = QColor(self.COUL[k in sel])
+            if k == self.survol:
+                c = c.lighter(135)
+            p.setPen(QPen(QColor("#1a1424"), 2))
+            p.setBrush(c)
+            p.drawPath(path)
+        for cx, t in ((78, tr("DE FACE")), (222, tr("DE DOS"))):
+            texte(p, t, cx, 322, 11, col="#8f88a3", contour=None, align="c", gras=False)
+        p.end()
+
+
 # ================================================================== la fenêtre
 CSS_SPORT = """
 QPushButton#prog { background: #26232d; border: 1px solid #3a3644; border-radius: 12px; color: #ece9f2;
                    text-align: left; padding: 10px 12px; font-size: 14px; }
 QPushButton#prog:hover { border-color: #ff5fa8; }
 QPushButton#choix { background: #26232d; border: 1px solid #3a3644; border-radius: 10px; color: #ece9f2; padding: 8px 10px; }
-QPushButton#choix:checked { background: #3a2a4f; border-color: #ff5fa8; color: white; font-weight: 700; }
+QPushButton#choix:checked { background: #ff5fa8; border-color: #ff5fa8; color: white; font-weight: 700; }
 QPushButton#ctrl { background: #26232d; border: 1px solid #3a3644; border-radius: 10px; color: #ece9f2; padding: 8px 14px; }
+QLabel#titre { font-size: 19px; font-weight: 800; color: #ffffff; }
+QLabel#seance { background: #26232d; border: 1px solid #3a3644; border-radius: 12px; padding: 10px 12px; font-size: 13px; }
+QLabel#recup { border: 1px solid #ffb340; border-radius: 10px; padding: 8px 10px; }
 QPushButton#mal { background: #4a1f2a; border: 1px solid #ff4d5e; border-radius: 10px; color: #ffd6da; padding: 8px 14px; }
 """
 
@@ -950,6 +1251,8 @@ class SportWin(_Fenetre):
         self.coach_nom = self.cfg.get("sport_coach", "viki")
         self.lieu = self.cfg.get("sport_lieu", "maison")
         self.niveau = self.cfg.get("sport_niveau", "normal")
+        self.zones = [z for z in self.cfg.get("sport_zones", ["tout"]) if z in ZONES] or ["tout"]
+        self.minutes = int(self.cfg.get("sport_minutes", 20))
         self.zone = QVBoxLayout()
         self.lay.addLayout(self.zone, 1)
         self.scene = None
@@ -961,42 +1264,133 @@ class SportWin(_Fenetre):
     def xp_total(self):
         return int(self.cfg.get("sport_xp", 0))
 
-    # --- accueil : lieu, coach, niveau, séances
+    # --- accueil : les zones à travailler, où, coach, niveau, durée, puis la séance proposée
     def remplir(self):
         if self.scene is not None:
             return
         _vider(self.zone)
         log = self.cfg.get("sport_log", [])
-        niv, dans, besoin = niveau_xp(self.xp_total())
-        l = QLabel(tr("Choisis où tu t'entraînes et ton coach : il fait chaque geste devant toi, lentement et "
-                      "correctement. Fais-le en même temps !") + f"  ·  {tr('Niveau')} {niv} · {len(log)} " + tr("séance(s)"))
+        niv, _dans, _besoin = niveau_xp(self.xp_total())
+        haut = QHBoxLayout()
+        t = QLabel(tr("Que veux-tu travailler aujourd'hui ?"))
+        t.setObjectName("titre")
+        haut.addWidget(t)
+        haut.addStretch()
+        st = QLabel(f"{tr('Niveau')} {niv} · {len(log)} " + tr("séance(s)"))
+        st.setObjectName("petit")
+        haut.addWidget(st)
+        self.zone.addLayout(haut)
+        l = QLabel(tr("Clique sur les zones du corps ou sur les boutons (plusieurs possibles). Viki prépare une séance "
+                      "d'après les conseils des guides de santé : des gestes lents et contrôlés, 8 à 12 répétitions, "
+                      "du repos entre les séries."))
         l.setObjectName("desc")
         l.setWordWrap(True)
         self.zone.addWidget(l)
+        ligne = QHBoxLayout()
+        ligne.setSpacing(14)
+        self.carte = CarteCorps(self)
+        ligne.addWidget(self.carte, 0, Qt.AlignmentFlag.AlignTop)
+        droite = QVBoxLayout()
+        puces = QGridLayout()
+        puces.setSpacing(6)
+        self.b_zones = {}
+        for i, (k, nom) in enumerate(ZONES.items()):
+            b = QPushButton(tr(nom).replace("&", "&&"))
+            b.setObjectName("choix")
+            b.setCheckable(True)
+            b.setChecked(k in self.zones)
+            b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            b.clicked.connect(lambda _c=False, k=k: self.basculer_zone(k))
+            puces.addWidget(b, i // 3, i % 3)
+            self.b_zones[k] = b
+        droite.addLayout(puces)
         g = QGridLayout()
         g.setHorizontalSpacing(8)
         self._groupe(g, 0, tr("Où ?"), [("maison", "🏠 " + tr("À la maison")), ("salle", "🏋️ " + tr("À la salle"))],
                      self.lieu, self._set_lieu)
         self._groupe(g, 1, tr("Coach"), [("viki", "💜 Viki"), ("brasier", "🔥 Brasier")], self.coach_nom, self._set_coach)
-        self._groupe(g, 2, tr("Niveau"), [("doux", tr("Doux")), ("normal", tr("Normal")), ("costaud", tr("Costaud"))],
+        self._groupe(g, 2, tr("Niveau"), [("doux", tr("Débutant")), ("normal", tr("Normal")), ("costaud", tr("Confirmé"))],
                      self.niveau, self._set_niveau)
-        self.zone.addLayout(g)
-        for k, (nom, desc, lieu, *_r) in PROGRAMMES.items():
-            if lieu != self.lieu:
-                continue
-            b = QPushButton(f"{tr(nom)}\n{tr(desc)}")
-            b.setObjectName("prog")
-            b.setMinimumHeight(56)
-            b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            b.clicked.connect(lambda _c=False, k=k: self.lancer(k))
-            self.zone.addWidget(b)
+        self._groupe(g, 3, tr("Durée"), [(10, "10 min"), (20, "20 min"), (30, "30 min")], self.minutes, self._set_minutes)
+        droite.addLayout(g)
+        self.l_seance = QLabel()
+        self.l_seance.setObjectName("seance")
+        self.l_seance.setWordWrap(True)
+        self.l_seance.setTextFormat(Qt.TextFormat.RichText)
+        droite.addWidget(self.l_seance, 1)
+        self.l_recup = QLabel()
+        self.l_recup.setObjectName("recup")
+        self.l_recup.setWordWrap(True)
+        droite.addWidget(self.l_recup)
+        go = QPushButton("▶  " + tr("C'est parti !"))
+        go.setObjectName("gros")
+        go.setMinimumHeight(44)
+        go.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        go.clicked.connect(self.lancer_zones)
+        droite.addWidget(go)
+        ligne.addLayout(droite, 1)
+        self.zone.addLayout(ligne, 1)
         a = QLabel(tr("Chaque séance commence par un échauffement et finit par des étirements. Bois de l'eau, garde "
                       "le dos droit, et si ça fait mal (pas juste « dur »), arrête-toi. En cas de problème de santé, "
-                      "demande d'abord l'avis d'un médecin."))
+                      "demande d'abord l'avis d'un médecin.") + " " +
+                   tr("Repères : ACSM et NHS (2 séances de renforcement par semaine, 48 h de repos pour un même muscle)."))
         a.setObjectName("petit")
         a.setWordWrap(True)
         self.zone.addWidget(a)
-        self.zone.addStretch()
+        self.maj_apercu()
+
+    def basculer_zone(self, k):
+        z = [x for x in self.zones if x != "tout"]
+        if k == "tout":
+            z = ["tout"]
+        elif k in z:
+            z.remove(k)
+        else:
+            z.append(k)
+        self.zones = z or ["tout"]
+        self.cfg["sport_zones"] = self.zones
+        self._sauver()
+        for k2, b in getattr(self, "b_zones", {}).items():
+            b.setChecked(k2 in self.zones)
+        if getattr(self, "carte", None):
+            self.carte.update()
+        self.maj_apercu()
+
+    def maj_apercu(self):
+        plan, resume = generer_seance(self.zones, self.lieu, self.niveau, self.minutes)
+        self.plan_prevu = plan
+        duree = sum(n if typ == "repos" or EXOS[e].get("duree") else n * periode(e) for typ, e, n in plan) + 4
+        noms = [tr(ZONES[z]) for z in self.zones]
+        lignes = [f"<b>{' + '.join(noms)}</b> · {tr('À la maison') if self.lieu == 'maison' else tr('À la salle')} · "
+                  f"~{max(1, round(duree / 60))} min"]
+        lignes.append("<span style='color:#9a93ad'>" + tr("Échauffement") + " — " + tr("étirements et montées de genoux") +
+                      "</span>")
+        for e, series, n, repos in resume:
+            E = EXOS[e]
+            if E.get("duree"):
+                dose = f"{series} × {n} s"
+            elif E.get("cotes") or E.get("alterne"):
+                dose = f"{series} × {n // 2} " + tr("par côté")
+            else:
+                dose = f"{series} × {n}"
+            lignes.append(f"• {tr(E['nom'])} — <b>{dose}</b> · " + tr("repos") + f" {repos} s")
+        lignes.append("<span style='color:#9a93ad'>" + tr("Retour au calme") + " — " + tr("étirements") + "</span>")
+        if duree < self.minutes * 60 * 0.7:
+            lignes.append("<span style='color:#d0861a'>" + tr("Séance plus courte que prévu : il y a peu d'exercices sûrs "
+                                                              "pour cette zone ici. Ajoute une autre zone pour l'allonger.") +
+                          "</span>")
+        self.l_seance.setText("<br>".join(lignes))
+        rec = zones_recentes(self.cfg.get("sport_log", []))
+        cibles = set(ORDRE_TOUT if "tout" in self.zones else self.zones)
+        deja = [z for z in rec if z in cibles and z != "cardio"]
+        if deja:
+            self.l_recup.setText("⏳ " + tr("Tu as déjà travaillé ces muscles il y a moins de 48 h :") + " " +
+                                 ", ".join(tr(ZONES[z]) for z in deja) + ". " +
+                                 tr("Les guides conseillent de les laisser récupérer : choisis une autre zone, ou fais "
+                                    "une séance en niveau Débutant."))
+            self.l_recup.show()
+        else:
+            self.l_recup.hide()
 
     def _groupe(self, g, ligne, titre, choix, actuel, fn):
         lab = QLabel(titre)
@@ -1020,6 +1414,11 @@ class SportWin(_Fenetre):
         self._sauver()
         self.remplir()
 
+    def _set_minutes(self, k):
+        self.minutes = self.cfg["sport_minutes"] = k
+        self._sauver()
+        self.remplir()
+
     def _set_niveau(self, k):
         self.niveau = self.cfg["sport_niveau"] = k
         self._sauver()
@@ -1036,8 +1435,13 @@ class SportWin(_Fenetre):
                 pass
 
     # --- la séance
-    def lancer(self, prog):
-        self.prog = prog
+    def lancer_zones(self):
+        plan, _r = generer_seance(self.zones, self.lieu, self.niveau, self.minutes)
+        self.lancer(None, plan=plan, lieu=self.lieu, zones=list(ORDRE_TOUT if "tout" in self.zones else self.zones))
+
+    def lancer(self, prog, plan=None, lieu=None, zones=None):
+        self.prog = prog or "+".join(zones or [])
+        self.zones_seance = zones or []
         _vider(self.zone)
         self.scene = Scene(self)
         self.zone.addWidget(self.scene, 1)
@@ -1064,7 +1468,9 @@ class SportWin(_Fenetre):
         bas.addWidget(self.b_stop)
         self.zone.addLayout(bas)
         coach = Coach("brasier" if self.coach_nom == "brasier" else "viki")
-        self.scene.demarrer(plan_seance(prog, self.niveau), coach, PROGRAMMES[prog][2])
+        if plan is None:
+            plan, lieu = plan_seance(prog, self.niveau), PROGRAMMES[prog][2]
+        self.scene.demarrer(plan, coach, lieu or self.lieu)
         self.debut = time.time()
         if self.b_musique.isChecked():
             self._musique_on()
@@ -1131,6 +1537,8 @@ class SportWin(_Fenetre):
         self._musique_off()
         minutes = max(1, int((time.time() - self.debut) / 60))
         self.cfg.setdefault("sport_log", []).append({"date": datetime.date.today().isoformat(), "prog": self.prog,
+                                                     "quand": datetime.datetime.now().isoformat(timespec="minutes"),
+                                                     "zones": self.zones_seance,
                                                      "min": minutes, "reps": scene.reps_total, "xp": scene.xp_seance})
         self.cfg["sport_log"] = self.cfg["sport_log"][-200:]
         avant = niveau_xp(self.xp_total())[0]
