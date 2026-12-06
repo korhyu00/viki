@@ -71,7 +71,7 @@ def calculer(comp):
         mots.append(r.choice(MOTS["calme"]))
     mots.append(r.choice(MOTS["general"]))
     lundi = datetime.date.today() - datetime.timedelta(days=datetime.date.today().weekday())
-    return {"cases": cases, "jeux": jeux, "mot": " ".join(mots[:2]),
+    return {"cases": cases, "jeux": jeux, "mot": " ".join(tr(m) for m in mots[:2]),
             "semaine": tr("Semaine du") + f" {lundi.day}/{lundi.month:02d}"}
 
 

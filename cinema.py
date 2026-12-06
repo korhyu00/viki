@@ -133,21 +133,52 @@ def bientot():
     return out
 
 
-def actu():
+REQ_ACTU = {"fr": "cinéma film sortie box-office", "en": "movies film release box office",
+            "es": "cine película estreno taquilla", "ru": "кино фильм премьера кассовые сборы",
+            "zh": "电影 上映 票房", "ja": "映画 公開 興行収入", "hi": "फ़िल्म रिलीज़ बॉक्स ऑफ़िस"}
+
+
+def actu(lang="fr"):
+    """Les nouvelles du cinéma, dans la langue de Viki."""
     import suivi
-    return suivi.news_rich("cinéma film sortie box-office", 14)
+    lang = (lang or "fr")[:2]
+    return suivi.news_rich(REQ_ACTU.get(lang, REQ_ACTU["fr"]), 14, lang)
 
 
-def image(url, referer=""):
-    """L'image (affiche ou vignette), gardée en cache -> QPixmap ou None."""
+def octets_image(url, referer=""):
+    """Les octets d'une image que Qt sait afficher (gardée en cache), ou None.
+    (Appelé dans un fil : on n'y fabrique PAS de QPixmap, seulement des octets vérifiés avec QImage.)"""
+    from PyQt6.QtGui import QImage
     if not url:
         return None
     CACHE.mkdir(parents=True, exist_ok=True)
     f = CACHE / (hashlib.md5(url.encode()).hexdigest() + ".img")
-    if not f.exists():
-        import suivi
-        f.write_bytes(suivi.fetch_image(url, referer=referer or ALLO))
-    pm = QPixmap(str(f))
+    if f.exists():
+        data = f.read_bytes()
+        if not QImage.fromData(data).isNull():
+            return data
+    import suivi
+    m = re.match(r"https?://i\d\.wp\.com/([^?]+)", url)
+    essais = [url] + (["https://" + m.group(1)] if m else []) + ([url.split("?")[0]] if "?" in url and not m else [])
+    for u in essais:
+        for ref in ((referer or ALLO), ""):
+            try:
+                data = suivi.fetch_image(u, referer=ref)
+            except Exception:
+                continue
+            if data and not QImage.fromData(data).isNull():
+                f.write_bytes(data)
+                return data
+    return None
+
+
+def image(url, referer=""):
+    """(Fil principal seulement) L'image -> QPixmap ou None."""
+    data = octets_image(url, referer)
+    if not data:
+        return None
+    pm = QPixmap()
+    pm.loadFromData(data)
     return pm if not pm.isNull() else None
 
 
@@ -158,21 +189,21 @@ def ouvrir_lien(url):
 
 
 def image_ou_article(url, page=""):
-    """L'image donnée ; si elle manque ou ne s'affiche pas, celle de l'article (og:image)."""
-    pm = None
+    """Les octets de l'image donnée ; si elle manque ou ne s'affiche pas, ceux de l'image de l'article."""
+    data = None
     try:
-        pm = image(url, page) if url else None
+        data = octets_image(url, page) if url else None
     except Exception:
-        pm = None
-    if pm is None and page.startswith("http") and "news.google." not in page:
+        data = None
+    if data is None and page.startswith("http") and "news.google." not in page:
         try:
             import suivi
             og = suivi.og_image(page)
             if og and og != url:
-                pm = image(og, page)
+                data = octets_image(og, page)
         except Exception:
-            pm = None
-    return pm
+            data = None
+    return data
 
 
 # ------------------------------------------------------------------ fenêtre
@@ -281,7 +312,7 @@ class CineWin(QWidget):
                 elif k == "bientot":
                     r = bientot()
                 elif k == "actu":
-                    r = actu()
+                    r = actu(self.comp.cfg.get("langue", "fr"))
                 else:
                     r = self._cinemas()
             except Exception as e:
@@ -461,7 +492,13 @@ class CineWin(QWidget):
                 pass
         threading.Thread(target=charger, daemon=True).start()
 
-    def _img_pret(self, url, pm):
+    def _img_pret(self, url, data):
+        pm = None
+        if data:                                      # 🖼️ la QPixmap se fabrique ici, dans le fil de la fenêtre
+            pm = QPixmap()
+            pm.loadFromData(data)
+            if pm.isNull():
+                pm = None
         for label, w, h, remplir in self._attente.pop(url, []):
             if pm is None:
                 continue

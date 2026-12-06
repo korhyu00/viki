@@ -75,7 +75,7 @@ def coucher(comp):
     except Exception:
         pass
     p = comp.cfg.get("prenom", "").strip()
-    comp.say(random.choice(PHRASES).format(p=f" {p}" if p else "") +
+    comp.say(tr(random.choice(PHRASES)).format(p=f" {p}" if p else "") +
              " " + tr("(Dis « raconte une histoire » si tu veux une histoire du soir.)"))
     try:
         comp._spawn_emoji("🌙", 3)

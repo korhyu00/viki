@@ -2561,6 +2561,12 @@ class RondsBar(QWidget):
         if not self.isVisible():
             self.show()
             self.raise_()
+        elif self.frameGeometry().contains(QCursor.pos()) and not self.underMouse():
+            # 🎯 la souris est sur les ronds mais une autre fenêtre (elle, sa bulle…) est passée devant :
+            # on les remet tout de suite au-dessus, sinon le clic tombait à côté
+            self._raised = time.monotonic()
+            self.raise_()
+            self.activateWindow() if sys.platform == "win32" else None
         elif time.monotonic() - getattr(self, "_raised", 0) > 2 and not self.underMouse():
             self._raised = time.monotonic()                # toujours au-dessus d'elle
             self.raise_()

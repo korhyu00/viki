@@ -27,6 +27,14 @@ NOMI_PHRASES = {"restaurant": ["restaurant", "fast food"], "cafe": ["cafe"], "ba
                 "boulangerie": ["bakery"], "supermarche": ["supermarket"], "pharmacie": ["pharmacy"],
                 "cinema": ["cinema"], "parc": ["park"]}
 TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+
+def _tr(t):
+    try:
+        from i18n import tr
+        return tr(t)
+    except Exception:
+        return t
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "viki" / "tuiles"
 
 # ce qu'on peut chercher : mot-clé -> (filtres OSM, icône, libellé)
@@ -477,7 +485,7 @@ def make_window(comp):
                     fz.setBold(True)
                     p.setFont(fz)
                     p.drawText(QRectF(c.x() - 120, c.y() - r - 18, 240, 16), Qt.AlignmentFlag.AlignCenter,
-                               f"~{minutes_a_pied(self.rad)} min à pied")
+                               f"~{minutes_a_pied(self.rad)} " + _tr("min à pied"))
                 if 0 <= self.sel < len(self.places):       # 🚶 le trajet (à vol d'oiseau) jusqu'au lieu choisi
                     pl = self.places[self.sel]
                     c2 = self._px(pl["lat"], pl["lon"])
@@ -651,7 +659,7 @@ def make_window(comp):
             self.title.setStyleSheet("font-size: 13pt; font-weight: bold;")
             top.addWidget(self.title, 1)
             b_ev = QPushButton("🎫 Activités autour de moi")
-            b_ev.setToolTip("Ce qui se passe près de toi : concerts, spectacles, expos, marchés… (recherche sur le web)")
+            b_ev.setToolTip(_tr("Ce qui se passe près de toi : concerts, spectacles, expos, marchés… (recherche sur le web)"))
             b_ev.clicked.connect(lambda: self.c.open_sorties() if hasattr(self.c, "open_sorties") else None)
             top.addWidget(b_ev)
             self.b_where = QPushButton("📌 Changer de position…")
