@@ -411,6 +411,19 @@ class SalonWin(ServicesWin):
         titre = self.findChild(QLabel, "grandTitre")
         if titre is not None:
             titre.setText(tr("📺 Salon"))
+        # 🎬 un seul bouton « Cinéma », à côté de Tout · Vidéo · Musique : il ouvre la fenêtre Cinéma
+        if hasattr(comp, "open_cine") and self.segs:
+            dernier = self.segs[-1][1]
+            top = self.layout().itemAt(0).layout()
+            b = QPushButton(tr("Cinéma"))
+            b.setObjectName("seg")
+            b.setProperty("pos", "d")
+            b.setToolTip(tr("À l'affiche, bientôt, actu ciné et cinémas près de chez toi"))
+            b.clicked.connect(lambda: self.comp.open_cine())
+            dernier.setProperty("pos", "m")
+            dernier.style().unpolish(dernier)
+            dernier.style().polish(dernier)
+            top.insertWidget(top.indexOf(dernier) + 1, b)
         self.resize(800, 640)
 
     def _cinema(self, v):
@@ -464,7 +477,6 @@ class SalonWin(ServicesWin):
             vide.setObjectName("aide")
             vide.setWordWrap(True)
             v.addWidget(vide)
-            self._cinema(v)
             return
         aff = _Affiches(self.C)
         rang = QHBoxLayout()
@@ -509,4 +521,3 @@ class SalonWin(ServicesWin):
         sc.setWidget(boite)
         sc.setFixedHeight(146)
         v.addWidget(sc)
-        self._cinema(v)
