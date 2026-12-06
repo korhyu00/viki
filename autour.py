@@ -308,8 +308,8 @@ def tile2deg(x, y, z):
 def make_window(comp):
     from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, QUrl, pyqtSignal
     from PyQt6.QtGui import QColor, QDesktopServices, QFont, QImage, QPainter, QPainterPath, QPen
-    from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSplitter,
-                                 QVBoxLayout, QWidget)
+    from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+                                 QSplitter, QToolTip, QVBoxLayout, QWidget)
 
     class Sig(QObject):
         tile = pyqtSignal(int, int, int, object)
@@ -325,7 +325,11 @@ def make_window(comp):
             self.clat, self.clon = 48.8566, 2.3522
             self.me = None
             self.places = []
+            self.visibles = None          # indices montrés (filtre par nom), None = tous
             self.sel = -1
+            self.rad = 0
+            self.ico = "📍"
+            self.survol = -1
             self.tiles = {}
             self.pending = set()
             self.sig = Sig()
@@ -359,6 +363,33 @@ def make_window(comp):
         def center_on(self, lat, lon):
             self.clat, self.clon = lat, lon
             self.update()
+
+        def _boutons(self):
+            """Les boutons posés sur la carte : zoom +, zoom −, me recentrer."""
+            x = self.width() - 46
+            return {"plus": QRectF(x, 12, 34, 34), "moins": QRectF(x, 50, 34, 34), "moi": QRectF(x, 96, 34, 34)}
+
+        def zoomer(self, d, pos=None):
+            nz = max(3, min(19, self.z + d))
+            if nz == self.z:
+                return
+            pos = pos or QPointF(self.width() / 2, self.height() / 2)
+            cx, cy = deg2tile(self.clat, self.clon, self.z)
+            mx = cx + (pos.x() - self.width() / 2) / 256
+            my = cy + (pos.y() - self.height() / 2) / 256
+            mlat, mlon = tile2deg(mx, my, self.z)
+            self.z = nz
+            nx, ny = deg2tile(mlat, mlon, nz)
+            self.clat, self.clon = tile2deg(nx - (pos.x() - self.width() / 2) / 256,
+                                            ny - (pos.y() - self.height() / 2) / 256, nz)
+            self.update()
+
+        def _m_px(self):
+            """Combien de pixels pour un mètre, au centre de la carte."""
+            return 256 * 2 ** self.z / (40075016.686 * math.cos(math.radians(self.clat)))
+
+        def _montre(self, i):
+            return self.visibles is None or i in self.visibles
 
         # ---------- tuiles
         def _tile(self, z, x, y):
@@ -435,6 +466,42 @@ def make_window(comp):
                         p.drawImage(QPointF(w / 2 + (tx - cx) * 256, h / 2 + (ty - cy) * 256), im)
             if self.me:
                 c = self._px(*self.me)
+                if self.rad:                                # 🔵 la zone où j'ai cherché
+                    r = self.rad * self._m_px()
+                    p.setPen(QPen(QColor(47, 123, 255, 140), 2, Qt.PenStyle.DashLine))
+                    p.setBrush(QColor(47, 123, 255, 22))
+                    p.drawEllipse(c, r, r)
+                    p.setPen(QColor("#1f4fa8"))
+                    fz = QFont()
+                    fz.setPixelSize(11)
+                    fz.setBold(True)
+                    p.setFont(fz)
+                    p.drawText(QRectF(c.x() - 120, c.y() - r - 18, 240, 16), Qt.AlignmentFlag.AlignCenter,
+                               f"~{minutes_a_pied(self.rad)} min à pied")
+                if 0 <= self.sel < len(self.places):       # 🚶 le trajet (à vol d'oiseau) jusqu'au lieu choisi
+                    pl = self.places[self.sel]
+                    c2 = self._px(pl["lat"], pl["lon"])
+                    p.setPen(QPen(QColor("#d0457a"), 3, Qt.PenStyle.DotLine, Qt.PenCapStyle.RoundCap))
+                    p.drawLine(c, c2)
+                    mid = QPointF((c.x() + c2.x()) / 2, (c.y() + c2.y()) / 2)
+                    t = f"🚶 {minutes_a_pied(pl['dist'])} min · {dist_txt(pl['dist'])}"
+                    if math.hypot(c2.x() - c.x(), c2.y() - c.y()) < 170:
+                        t = ""                              # trop près : le temps est dans l'étiquette du lieu
+                    fz = QFont()
+                    fz.setPixelSize(12)
+                    fz.setBold(True)
+                    p.setFont(fz)
+                    if t:
+                        tw = p.fontMetrics().horizontalAdvance(t) + 16
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(QColor(255, 255, 255, 235))
+                        p.drawRoundedRect(QRectF(mid.x() - tw / 2, mid.y() - 12, tw, 24), 12, 12)
+                        p.setPen(QColor("#8a1f4f"))
+                        p.drawText(QRectF(mid.x() - tw / 2, mid.y() - 12, tw, 24), Qt.AlignmentFlag.AlignCenter, t)
+                halo = 9 + 5 * (0.5 + 0.5 * math.sin(time.monotonic() * 3))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(47, 123, 255, 60))
+                p.drawEllipse(c, halo + 6, halo + 6)
                 p.setPen(QPen(QColor("white"), 3))
                 p.setBrush(QColor("#2f7bff"))
                 p.drawEllipse(c, 9, 9)
@@ -442,12 +509,13 @@ def make_window(comp):
             f.setBold(True)
             f.setPixelSize(12)
             p.setFont(f)
-            order = [i for i in range(len(self.places)) if i != self.sel] + ([self.sel] if self.sel >= 0 else [])
+            order = [i for i in range(len(self.places)) if i != self.sel and self._montre(i)] + \
+                ([self.sel] if self.sel >= 0 else [])
             for i in order:
                 pl = self.places[i]
                 c = self._px(pl["lat"], pl["lon"])
-                sel = i == self.sel
-                r = 15 if sel else 12
+                sel = i == self.sel or i == self.survol
+                r = 17 if sel else 14
                 path = QPainterPath()                      # épingle
                 path.addEllipse(QPointF(c.x(), c.y() - r - 6), r, r)
                 path.moveTo(c.x() - r * 0.55, c.y() - r - 1)
@@ -456,11 +524,26 @@ def make_window(comp):
                 p.setPen(QPen(QColor("white"), 2))
                 p.setBrush(QColor("#d0457a" if sel else "#7b5fff"))
                 p.drawPath(path)
+                fe = QFont()
+                fe.setPixelSize(int(r * 1.25))
+                p.setFont(fe)
                 p.setPen(QColor("white"))
                 p.drawText(QRectF(c.x() - r, c.y() - 2 * r - 6, 2 * r, 2 * r), Qt.AlignmentFlag.AlignCenter,
+                           self.ico)
+                p.setFont(f)
+                p.setPen(Qt.PenStyle.NoPen)                # le petit numéro, comme dans la liste
+                p.setBrush(QColor("#3d2733"))
+                p.drawEllipse(QPointF(c.x() + r * 0.8, c.y() - 2 * r - 2), 8, 8)
+                p.setPen(QColor("white"))
+                fn = QFont()
+                fn.setPixelSize(10)
+                fn.setBold(True)
+                p.setFont(fn)
+                p.drawText(QRectF(c.x() + r * 0.8 - 8, c.y() - 2 * r - 10, 16, 16), Qt.AlignmentFlag.AlignCenter,
                            str(i + 1))
-                if sel:
-                    t = pl["nom"]
+                p.setFont(f)
+                if i == self.sel:
+                    t = f"{pl['nom']}  ·  🚶 {minutes_a_pied(pl['dist'])} min"
                     tw = p.fontMetrics().horizontalAdvance(t) + 14
                     box = QRectF(c.x() - tw / 2, c.y() - 2 * r - 34, tw, 22)
                     p.setPen(Qt.PenStyle.NoPen)
@@ -468,6 +551,19 @@ def make_window(comp):
                     p.drawRoundedRect(box, 8, 8)
                     p.setPen(QColor("#3d2733"))
                     p.drawText(box, Qt.AlignmentFlag.AlignCenter, t)
+            # ➕ ➖ 🎯 les boutons sur la carte
+            fb = QFont()
+            fb.setPixelSize(18)
+            fb.setBold(True)
+            p.setFont(fb)
+            for k, r in self._boutons().items():
+                if k == "moi" and not self.me:
+                    continue
+                p.setPen(QPen(QColor(0, 0, 0, 40), 1))
+                p.setBrush(QColor(255, 255, 255, 240))
+                p.drawRoundedRect(r, 9, 9)
+                p.setPen(QColor("#3d2733"))
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, {"plus": "+", "moins": "−", "moi": "◎"}[k])
             # attribution (obligatoire)
             t = "© les contributeurs d'OpenStreetMap"
             f.setBold(False)
@@ -483,6 +579,8 @@ def make_window(comp):
         def _hit(self, pos):
             best, bd = -1, 22.0
             for i, pl in enumerate(self.places):
+                if not self._montre(i):
+                    continue
                 c = self._px(pl["lat"], pl["lon"])
                 d = math.hypot(pos.x() - c.x(), pos.y() - (c.y() - 18))
                 if d < bd:
@@ -490,6 +588,15 @@ def make_window(comp):
             return best
 
         def mousePressEvent(self, e):
+            for k, r in self._boutons().items():
+                if r.contains(e.position()):
+                    if k == "plus":
+                        self.zoomer(1)
+                    elif k == "moins":
+                        self.zoomer(-1)
+                    elif self.me:
+                        self.center_on(*self.me)
+                    return
             i = self._hit(e.position())
             if i >= 0:
                 self.win.select(i)
@@ -505,27 +612,31 @@ def make_window(comp):
                 self.clat, self.clon = tile2deg(cx - d.x() / 256, cy - d.y() / 256, self.z)
                 self.update()
             else:
-                self.setCursor(Qt.CursorShape.PointingHandCursor if self._hit(e.position()) >= 0
+                i = self._hit(e.position())
+                sur_bouton = any(r.contains(e.position()) for r in self._boutons().values())
+                self.setCursor(Qt.CursorShape.PointingHandCursor if i >= 0 or sur_bouton
                                else Qt.CursorShape.OpenHandCursor)
+                if i != self.survol:                        # le nom du lieu sous la souris
+                    self.survol = i
+                    if i >= 0:
+                        pl = self.places[i]
+                        QToolTip.showText(e.globalPosition().toPoint(),
+                                          f"{i + 1}. {pl['nom']} — {minutes_a_pied(pl['dist'])} min à pied", self)
+                    else:
+                        QToolTip.hideText()
+                    self.update()
+
+        def mouseDoubleClickEvent(self, e):
+            if self._hit(e.position()) < 0 and not any(r.contains(e.position()) for r in self._boutons().values()):
+                self.zoomer(1, e.position())
 
         def mouseReleaseEvent(self, e):
             self.drag = None
             self.setCursor(Qt.CursorShape.OpenHandCursor)
 
         def wheelEvent(self, e):
-            nz = max(3, min(19, self.z + (1 if e.angleDelta().y() > 0 else -1)))
-            if nz != self.z:
-                # zoom vers la souris
-                pos = e.position()
-                cx, cy = deg2tile(self.clat, self.clon, self.z)
-                mx = cx + (pos.x() - self.width() / 2) / 256
-                my = cy + (pos.y() - self.height() / 2) / 256
-                mlat, mlon = tile2deg(mx, my, self.z)
-                self.z = nz
-                nx, ny = deg2tile(mlat, mlon, nz)
-                self.clat, self.clon = tile2deg(nx - (pos.x() - self.width() / 2) / 256,
-                                                ny - (pos.y() - self.height() / 2) / 256, nz)
-                self.update()
+            if e.angleDelta().y():
+                self.zoomer(1 if e.angleDelta().y() > 0 else -1, e.position())   # zoom vers la souris
 
     class Win(QWidget):
         def __init__(self):
@@ -543,6 +654,20 @@ def make_window(comp):
             self.b_where.clicked.connect(lambda: self.c.ask_position(then=self.c.last_nearby_again))
             top.addWidget(self.b_where)
             root.addLayout(top)
+            # 🔁 changer de recherche en un clic
+            chips = QHBoxLayout()
+            chips.setSpacing(6)
+            self.chips = {}
+            for k, (_f, ico, lab) in KINDS.items():
+                b = QPushButton(f"{ico} {lab.split()[0].capitalize()}")
+                b.setCheckable(True)
+                b.setStyleSheet("QPushButton { border-radius: 13px; padding: 4px 10px; }"
+                                "QPushButton:checked { background: #d0457a; color: white; border: none; }")
+                b.clicked.connect(lambda _=False, kk=k: self.chercher(kk))
+                chips.addWidget(b)
+                self.chips[k] = b
+            chips.addStretch(1)
+            root.addLayout(chips)
             self.sub = QLabel("")
             self.sub.setWordWrap(True)
             root.addWidget(self.sub)
@@ -550,6 +675,11 @@ def make_window(comp):
             left = QWidget()
             lv = QVBoxLayout(left)
             lv.setContentsMargins(0, 0, 0, 0)
+            self.filtre = QLineEdit()
+            self.filtre.setPlaceholderText("🔎 Filtrer par nom…")
+            self.filtre.setClearButtonEnabled(True)
+            self.filtre.textChanged.connect(self._filtrer)
+            lv.addWidget(self.filtre)
             self.lst = QListWidget()
             self.lst.currentRowChanged.connect(lambda r: self.select(r, from_list=True))
             lv.addWidget(self.lst, 1)
@@ -571,12 +701,38 @@ def make_window(comp):
             lv.addLayout(row)
             sp.addWidget(left)
             self.map = MapView(self)
+            self.anim = QTimer(self, interval=120, timeout=lambda: self.map.update() if self.isVisible() else None)
+            self.anim.start()
             sp.addWidget(self.map)
             sp.setSizes([380, 670])
             root.addWidget(sp, 1)
 
+        def chercher(self, kind):
+            for k, b in self.chips.items():
+                b.setChecked(k == kind)
+            req = dict(getattr(self.c, "_last_nearby", None) or {"near": ""})
+            req.update(kind=kind, cuisine=None)
+            self.c.nearby(req)
+
+        def _filtrer(self, t):
+            t = _plain(t or "").strip()
+            if not t:
+                self.map.visibles = None
+            else:
+                self.map.visibles = {i for i, pl in enumerate(self.places) if t in _plain(pl["nom"])}
+            for i in range(self.lst.count()):
+                self.lst.item(i).setHidden(self.map.visibles is not None and i not in self.map.visibles)
+            self.map.update()
+
         def show_results(self, me, label, places, kind, cuisine, rad):
             ico, lab = KINDS[kind][1], KINDS[kind][2]
+            for k, b in self.chips.items():
+                b.setChecked(k == kind)
+            self.map.ico, self.map.rad = ico, rad
+            self.map.visibles = None
+            self.filtre.blockSignals(True)
+            self.filtre.clear()
+            self.filtre.blockSignals(False)
             what = (CUISINE_FR.get(cuisine, cuisine) + " — " if cuisine else "") + lab
             self.places = places
             self.title.setText(f"{ico} {what[0].upper() + what[1:]} autour de {label}")
@@ -586,8 +742,9 @@ def make_window(comp):
             self.lst.clear()
             for i, pl in enumerate(places):
                 det = pl["cuisine"] or pl["type"]
-                it = QListWidgetItem(f"{i + 1}. {pl['nom']}\n      {det} · {dist_txt(pl['dist'])} "
-                                     f"(~{minutes_a_pied(pl['dist'])} min à pied)" + ("  🌐" if pl["site"] else ""))
+                it = QListWidgetItem(f"{ico} {i + 1}. {pl['nom']}\n      {det} · 🚶 {minutes_a_pied(pl['dist'])} min "
+                                     f"({dist_txt(pl['dist'])})" + ("  🌐" if pl["site"] else "")
+                                     + ("  🕒" if pl.get("horaires") else ""))
                 self.lst.addItem(it)
             self.lst.blockSignals(False)
             self.map.me = me

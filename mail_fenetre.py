@@ -203,6 +203,51 @@ _CACHE_RE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:
 _TAILLE_RE = re.compile(r"(?<![-\w])(min-|max-)?(width|height)\s*:[^;]*;?", re.I)
 
 
+_BLOCS = {"table": "div", "tbody": "div", "thead": "div", "tfoot": "div", "tr": "div", "td": "div", "th": "div",
+          "center": "div", "body": "div", "html": "div"}
+_NOMMEES = {"white": (255, 255, 255), "black": (0, 0, 0), "#fff": (255, 255, 255), "#000": (0, 0, 0)}
+
+
+def _lum(c):
+    """Clarté (0..1) d'une couleur CSS simple, ou None."""
+    c = (c or "").strip().lower().replace("!important", "").strip()
+    rgb = _NOMMEES.get(c)
+    m = re.fullmatch(r"#([0-9a-f]{3})", c)
+    if m:
+        rgb = tuple(int(x * 2, 16) for x in m.group(1))
+    m = re.fullmatch(r"#([0-9a-f]{6})", c)
+    if m:
+        rgb = tuple(int(m.group(1)[i:i + 2], 16) for i in (0, 2, 4))
+    m = re.match(r"rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)", c)
+    if m:
+        rgb = tuple(int(x) for x in m.groups())
+    if not rgb:
+        return None
+    return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
+
+
+def _couleurs_lisibles(style):
+    """Mode lecture : pas de texte presque blanc, pas de fond sombre (sinon, ici, ça devient invisible)."""
+    out = []
+    for decl in style.split(";"):
+        if ":" not in decl:
+            continue
+        k, v = decl.split(":", 1)
+        k = k.strip().lower()
+        if k == "color":
+            l = _lum(v)
+            if l is not None and l > 0.8:
+                continue
+        if k in ("background", "background-color"):
+            l = _lum(v.split()[0] if v.split() else "")
+            if l is None or l < 0.55:
+                continue                                  # fond sombre ou image : on garde la feuille claire
+        if k in ("background-image", "position", "float", "display", "line-height", "letter-spacing"):
+            continue
+        out.append(f"{k}:{v.strip()}")
+    return ";".join(out)
+
+
 def _texte_de(h):
     return re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", h or "")).strip()
 
@@ -239,14 +284,26 @@ def html_propre(h, cacher=True):
                     saute[0], saute[1] = tag, 1
                 return
             garde = []
+            sortie = _BLOCS.get(tag, tag)                 # les tableaux de mise en page deviennent des blocs
+            if sortie != tag and d.get("align") in ("center", "right"):
+                garde.append(f'align="{d["align"]}"')
             for k, v in attrs:
                 k = k.lower()
                 if k.startswith("on") or k in ("class", "id"):
                     continue
+                if sortie != tag and k in ("align", "valign", "cellpadding", "cellspacing", "border", "bgcolor",
+                                           "background", "colspan", "rowspan", "role"):
+                    continue
+                if k == "bgcolor" or k == "background":
+                    continue
+                if k == "color":
+                    l = _lum(v)
+                    if l is not None and l > 0.8:
+                        continue
                 if k in ("width", "height") and tag != "img":
                     continue                              # pas de largeur fixe sur les tableaux et les cases
                 if k == "style":
-                    v = _TAILLE_RE.sub("", v or "") if tag != "img" else (v or "")
+                    v = _couleurs_lisibles(_TAILLE_RE.sub("", v or "")) if tag != "img" else (v or "")
                     if not v.strip():
                         continue
                 if k == "width" and tag == "img":
@@ -256,7 +313,7 @@ def html_propre(h, cacher=True):
                     except ValueError:
                         continue
                 garde.append(f'{k}="{(v or "").replace(chr(34), "&quot;")}"' if v is not None else k)
-            out.append(f"<{tag}{(' ' + ' '.join(garde)) if garde else ''}>")
+            out.append(f"<{sortie}{(' ' + ' '.join(garde)) if garde else ''}>")
 
         def handle_startendtag(self, tag, attrs):
             self.handle_starttag(tag, attrs)
@@ -269,7 +326,7 @@ def html_propre(h, cacher=True):
                         saute[0], saute[1] = None, 0
                 return
             if tag not in _VIDES:
-                out.append(f"</{tag}>")
+                out.append(f"</{_BLOCS.get(tag, tag)}>")
 
         def handle_data(self, data):
             if not saute[0]:
@@ -287,6 +344,11 @@ def html_propre(h, cacher=True):
         p.feed(h)
         p.close()
         res = "".join(out)
+        for _ in range(6):                                # les blocs vides (cases d'espacement) disparaissent
+            res2 = re.sub(r"(?is)<div[^>]*>(\s|&nbsp;|&#160;|<br>|&zwnj;|&#8204;|&#847;|\u200c|\u034f)*</div>", "", res)
+            if res2 == res:
+                break
+            res = res2
         # filet de sécurité : si le nettoyage a fait disparaître presque tout le texte, on garde le caché
         avant, apres = len(_texte_de(brut)), len(_texte_de(res))
         if cacher and avant > 120 and apres < 0.35 * avant:

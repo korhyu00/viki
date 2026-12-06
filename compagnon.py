@@ -14691,6 +14691,14 @@ class Companion(QWidget):
         top = self.games.top(3)
         if not wk and not top:
             return "Je ne t'ai pas encore vu jouer ! (Je reconnais les jeux Steam, Proton, Wine, Lutris, Heroic…)"
+        if extras and hasattr(extras, "joli_nom_jeu"):    # 🎮 les anciens noms (.exe) deviennent lisibles
+            def _fus(lst):
+                d = {}
+                for k, v in lst:
+                    nk = extras.joli_nom_jeu(k)
+                    d[nk] = d.get(nk, 0) + v
+                return sorted(d.items(), key=lambda kv: -kv[1])
+            wk, top = _fus(wk), _fus(top)
         parts = []
         if wk:
             tot = sum(v for _k, v in wk)

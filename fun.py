@@ -294,8 +294,11 @@ MILESTONES = (1, 5, 10, 25, 50, 100, 200, 500, 1000)
 
 
 def clean_game(name):
-    n = re.sub(r"[_\-]+", " ", name or "").strip()
-    n = re.sub(r"(?i)\b(win64|win32|shipping|x64|launcher|game)\b", "", n).strip()
+    """Le nom est déjà le vrai (bibliothèques Steam, Lutris, Heroic) : on enlève juste les restes techniques à la fin."""
+    n = (name or "").strip()
+    n = re.sub(r"(?i)([ _\-]+(win64|win32|shipping|x64|dx11|dx12|vulkan))+$", "", n).strip(" _-")
+    if " " not in n:
+        n = re.sub(r"[_\-]+", " ", n).strip()
     return n[:60] or name
 
 

@@ -142,6 +142,9 @@ def _body_text(msg, limit=8000):
         except LookupError:
             txt = payload.decode("utf-8", "replace")
         if ct == "text/plain":
+            if re.search(r"(?i)<(html|body|table|div)\b", txt[:3000]):   # du HTML déguisé en texte
+                html = html or txt
+                continue
             return re.sub(r"\n{3,}", "\n\n", txt).strip()[:limit]
         if ct == "text/html" and not html:
             html = txt

@@ -975,6 +975,133 @@ def categorize(cls, title=""):
 
 
 _GAME_CACHE = [-1e9, ""]
+_NOMS_CACHE = {"t": -1e9, "steam": {}, "dossiers": []}
+# quelques jeux dont le .exe ne ressemble pas du tout au vrai nom
+JEUX_CONNUS = {"gta5": "Grand Theft Auto V", "gtav": "Grand Theft Auto V", "rdr2": "Red Dead Redemption 2",
+               "witcher3": "The Witcher 3", "eldenring": "Elden Ring", "bg3": "Baldur's Gate 3",
+               "bg3 dx11": "Baldur's Gate 3", "cyberpunk2077": "Cyberpunk 2077", "skyrimse": "Skyrim",
+               "fallout4": "Fallout 4", "eurotrucks2": "Euro Truck Simulator 2", "hl2": "Half-Life 2",
+               "csgo": "Counter-Strike", "cs2": "Counter-Strike 2", "dota2": "Dota 2", "rocketleague": "Rocket League",
+               "fortniteclient": "Fortnite", "valorant": "Valorant", "leagueclient": "League of Legends",
+               "league of legends": "League of Legends", "r5apex": "Apex Legends", "overwatch": "Overwatch 2",
+               "minecraftlauncher": "Minecraft", "javaw": "Minecraft", "hollow knight": "Hollow Knight",
+               "stardew valley": "Stardew Valley", "terraria": "Terraria", "sekiro": "Sekiro",
+               "darksoulsiii": "Dark Souls III", "nms": "No Man's Sky", "acvalhalla": "Assassin's Creed Valhalla",
+               "forzahorizon5": "Forza Horizon 5", "re4": "Resident Evil 4", "palworld": "Palworld",
+               "sotgame": "Sea of Thieves", "helldivers2": "Helldivers 2", "hogwartslegacy": "Hogwarts Legacy",
+               "starfield": "Starfield", "genshinimpact": "Genshin Impact", "zenlesszonezero": "Zenless Zone Zero",
+               "starrail": "Honkai: Star Rail", "wuthering waves": "Wuthering Waves", "client-win64": "Wuthering Waves"}
+
+
+def _acf(texte, cle):
+    m = re.search(r'"%s"\s+"([^"]*)"' % cle, texte, re.I)
+    return m.group(1) if m else ""
+
+
+def _bibliotheques_jeux():
+    """Les vrais noms des jeux installés : Steam (fiches appmanifest), Lutris, Heroic (Epic, GOG).
+    -> ({appid ou dossier steam: nom}, [(dossier d'installation, nom)]). Lu sur le disque, rien d'internet."""
+    if time.monotonic() - _NOMS_CACHE["t"] < 600:
+        return _NOMS_CACHE["steam"], _NOMS_CACHE["dossiers"]
+    home = Path.home()
+    steam, dossiers = {}, []
+    libs = set()
+    for base in (home / ".steam/steam", home / ".local/share/Steam",
+                 home / ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+        sa = base / "steamapps"
+        if sa.is_dir():
+            libs.add(sa.resolve())
+            try:
+                vdf = (sa / "libraryfolders.vdf").read_text(encoding="utf-8", errors="ignore")
+                for p in re.findall(r'"path"\s+"([^"]+)"', vdf):
+                    q = Path(p) / "steamapps"
+                    if q.is_dir():
+                        libs.add(q.resolve())
+            except Exception:
+                pass
+    for sa in libs:
+        for f in sa.glob("appmanifest_*.acf"):
+            try:
+                t = f.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
+            nom, inst, appid = _acf(t, "name"), _acf(t, "installdir"), _acf(t, "appid")
+            if nom:
+                if inst:
+                    steam[inst.lower()] = nom
+                    dossiers.append((str(sa / "common" / inst), nom))
+                if appid:
+                    steam[appid] = nom
+    try:                                                  # Lutris
+        import sqlite3
+        db = home / ".local/share/lutris/pga.db"
+        if db.exists():
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            for nom, dos in con.execute("SELECT name, directory FROM games WHERE directory IS NOT NULL"):
+                if nom and dos:
+                    dossiers.append((dos, nom))
+            con.close()
+    except Exception:
+        pass
+    for f in (home / ".config/legendary/installed.json",               # Heroic / Epic
+              home / ".config/heroic/legendaryConfig/legendary/installed.json"):
+        try:
+            for v in json.loads(f.read_text(encoding="utf-8")).values():
+                if v.get("install_path") and v.get("title"):
+                    dossiers.append((v["install_path"], v["title"]))
+        except Exception:
+            pass
+    try:                                                  # Heroic / GOG : le nom du dossier est le titre
+        d = json.loads((home / ".config/heroic/gog_store/installed.json").read_text(encoding="utf-8"))
+        for v in d.get("installed", []):
+            if v.get("install_path"):
+                dossiers.append((v["install_path"], Path(v["install_path"]).name))
+    except Exception:
+        pass
+    dossiers.sort(key=lambda x: -len(x[0]))               # le dossier le plus précis d'abord
+    _NOMS_CACHE.update(t=time.monotonic(), steam=steam, dossiers=dossiers)
+    return steam, dossiers
+
+
+def joli_nom_jeu(n):
+    """« EldenRing-Win64-Shipping » -> « Elden Ring » ; garde les noms déjà beaux."""
+    brut = (n or "").strip()
+    k = re.sub(r"(?i)[-_ ]*(win64|win32|shipping|x64|dx11|dx12|vulkan|launcher|-?game)$", "", brut).strip(" -_")
+    for cle in (brut.lower(), k.lower(), k.lower().replace(" ", "")):
+        if cle in JEUX_CONNUS:
+            return JEUX_CONNUS[cle]
+    k = re.sub(r"(?i)\b(win64|win32|shipping|x64)\b", "", re.sub(r"[_\-]+", " ", k)).strip()
+    if " " not in k:                                      # EldenRing -> Elden Ring
+        k = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=\d{2,})", " ", k)
+    return re.sub(r"\s+", " ", k).strip()[:60] or brut
+
+
+def _nom_reel(exe_path="", dossier_steam="", pid=""):
+    """Le vrai nom d'un jeu en cours, d'après les bibliothèques installées."""
+    try:
+        steam, dossiers = _bibliotheques_jeux()
+    except Exception:
+        steam, dossiers = {}, []
+    if dossier_steam and dossier_steam.lower() in steam:
+        return steam[dossier_steam.lower()]
+    if pid:                                               # un jeu lancé par Steam garde son numéro
+        try:
+            env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+            for e in env:
+                if e.startswith((b"SteamAppId=", b"SteamGameId=")):
+                    a = e.split(b"=", 1)[1].decode(errors="ignore")
+                    if a and a != "0" and a in steam:
+                        return steam[a]
+        except Exception:
+            pass
+    p = (exe_path or "").replace("\\", "/")
+    p = re.sub(r"^[A-Za-z]:", "", p)
+    for dos, nom in dossiers:
+        if p and dos and p.lower().startswith(dos.rstrip("/").lower() + "/"):
+            return nom
+    if dossier_steam:
+        return joli_nom_jeu(dossier_steam)
+    return joli_nom_jeu(Path(p).stem if p else "")
 
 
 def running_game():
@@ -1005,7 +1132,8 @@ def running_game():
                 continue
             cmd = raw.replace(b"\0", b" ").decode(errors="ignore")
             if "steamapps/common/" in cmd and "proton" not in cmd.split("steamapps/common/")[1][:20].lower():
-                found = cmd.split("steamapps/common/")[1].split("/")[0]
+                dossier = cmd.split("steamapps/common/")[1].split("/")[0]
+                found = _nom_reel(dossier_steam=dossier, pid=pid) or dossier      # 🎮 le vrai nom du jeu
                 break
             lc = cmd.lower()
             if "wine" not in lc and "proton" not in lc:
@@ -1017,7 +1145,9 @@ def running_game():
                 if 4 < len(part) < 90 and part.lower().endswith(".exe") and not re.fullmatch(
                         r"(steam|explorer|services|winedevice|plugplay|rpcss|svchost|wineboot|conhost|"
                         r"start|tabtip|winemenubuilder)\.exe", part, re.I):
-                    found = part[:-4].strip()
+                    chemin = next((a.decode(errors="ignore") for a in raw.split(b"\0")
+                                   if a.decode(errors="ignore").replace("\\", "/").endswith("/" + part)), part)
+                    found = _nom_reel(exe_path=chemin, pid=pid) or part[:-4].strip()
                     break
             if found:
                 break
