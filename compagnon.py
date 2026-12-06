@@ -18769,38 +18769,41 @@ class Companion(QWidget):
     # ---------- mails
     def _mail_loop(self):
         """Relève la boîte de temps en temps (seulement si c'est activé dans les réglages)."""
-        last = 0.0
+        last = {}                                        # adresse -> dernier passage
+        nb = {}
         while True:
             time.sleep(20)
-            try:
-                s = mails.load()
-                if not s.get("actif") or not s.get("adresse") or not s.get("mdp"):
-                    continue
-                if time.monotonic() - last < 60 * max(1, int(s.get("intervalle", 5))):
-                    continue
-                last = time.monotonic()
-                if int(s.get("vu", -1)) < 0:             # premier passage : on ne notifie pas tout l'arriéré
-                    s["vu"] = mails.max_uid(s)
-                    mails.save(s)
-                    continue
-                new = mails.unread(s, limit=10, since_uid=int(s.get("vu", 0)))
+            for s in (mails.comptes() if hasattr(mails, "comptes") else [mails.load()]):   # 📬 chaque adresse
+                adr = s.get("adresse", "")
                 try:
-                    n = mails.nb_non_lus(s)
-                    if n != self.__dict__.get("_mails_n"):
-                        self._mails_n = n
-                        self.bridge.bg_done.emit(lambda _x=None: self._rebuild_menus(), None)
-                except Exception:
-                    pass
-                if new:
-                    s["vu"] = max(m["uid"] for m in new)
-                    mails.save(s)
-                    self.bridge.bg_done.emit(self._on_new_mails, new)
-                self._mail_err = ""
-            except Exception as e:
-                err = mails.explain(e)
-                if err != getattr(self, "_mail_err", ""):
-                    self._mail_err = err
-                    print("Mails :", err, file=sys.stderr)
+                    if not s.get("actif") or not adr or not s.get("mdp"):
+                        continue
+                    if time.monotonic() - last.get(adr, 0.0) < 60 * max(1, int(s.get("intervalle", 5))):
+                        continue
+                    last[adr] = time.monotonic()
+                    if int(s.get("vu", -1)) < 0:         # premier passage : on ne notifie pas tout l'arriéré
+                        s["vu"] = mails.max_uid(s)
+                        mails.sauver_compte(s)
+                        continue
+                    new = mails.unread(s, limit=10, since_uid=int(s.get("vu", 0)))
+                    try:
+                        nb[adr] = mails.nb_non_lus(s)
+                        n = sum(nb.values())
+                        if n != self.__dict__.get("_mails_n"):
+                            self._mails_n = n
+                            self.bridge.bg_done.emit(lambda _x=None: self._rebuild_menus(), None)
+                    except Exception:
+                        pass
+                    if new:
+                        s["vu"] = max(m["uid"] for m in new)
+                        mails.sauver_compte(s)
+                        self.bridge.bg_done.emit(self._on_new_mails, new)
+                    self._mail_err = ""
+                except Exception as e:
+                    err = mails.explain(e)
+                    if err != getattr(self, "_mail_err", ""):
+                        self._mail_err = err
+                        print("Mails :", adr, err, file=sys.stderr)
 
     def _on_new_mails(self, new):
         if not new or isinstance(new, Exception):
@@ -18854,13 +18857,13 @@ class Companion(QWidget):
                 except Exception:
                     self.mail_win = MailWindow(self, res)
                 self.mail_win.show()
-        self._bg(lambda: mails.unread(s, limit=25, body=True), done)
+        self._bg(lambda: mails.tout_non_lus(limit=25, body=True), done)
 
     def ouvrir_mails(self):
         self.mail_check(read=False)
 
-    def connecter_mails(self):
-        """📧 Connecter sa boîte en 3 étapes : l'adresse (je reconnais la messagerie), le mot de passe
+    def connecter_mails(self, nouveau=False):
+        """📧 Connecter sa boîte en 3 étapes (nouveau=True : ajouter une autre adresse) : l'adresse (je reconnais la messagerie), le mot de passe
         d'application (je t'ouvre la bonne page), et « Se connecter »."""
         if not mails:
             return
@@ -18870,18 +18873,19 @@ class Companion(QWidget):
         from PyQt6.QtWidgets import QLineEdit
         tr_ = (lambda t: i18n.tr(t)) if i18n else (lambda t: t)
         w = self.mail_cnx = QWidget(None, Qt.WindowType.Window)
-        w.setWindowTitle("📧 " + tr_("Connecter ma boîte mail"))
+        titre = tr_("Ajouter une adresse mail") if nouveau else tr_("Connecter ma boîte mail")
+        w.setWindowTitle("📧 " + titre)
         w.resize(470, 420)
         v = QVBoxLayout(w)
         v.setSpacing(10)
-        t = QLabel("<b style='font-size:14pt'>📧 " + tr_("Connecter ma boîte mail") + "</b>")
+        t = QLabel("<b style='font-size:14pt'>📧 " + titre + "</b>")
         v.addWidget(t)
         i = QLabel(tr_("Je relève tes mails directement depuis ton PC, sans passer par un autre serveur. Je ne "
                        "marque rien comme lu, et ton mot de passe reste dans un fichier que toi seul peux lire."))
         i.setWordWrap(True)
         v.addWidget(i)
         v.addWidget(QLabel("<b>1.</b> " + tr_("Ton adresse")))
-        adr = QLineEdit(mails.load().get("adresse", ""))
+        adr = QLineEdit("" if nouveau else mails.load().get("adresse", ""))
         adr.setPlaceholderText("toi@gmail.com")
         v.addWidget(adr)
         four = QLabel("")
@@ -18926,7 +18930,9 @@ class Companion(QWidget):
 
         def connecter():
             k = st["k"]
-            d = mails.load()
+            d = mails.compte(adr.text().strip()) if hasattr(mails, "compte") else mails.load()
+            if d.get("adresse", "").strip().lower() != adr.text().strip().lower():
+                d = {"intervalle": 5, "notif": True}          # une nouvelle adresse : on repart de zéro
             d.update(fournisseur=k, adresse=adr.text().strip(), mdp=mdp.text().strip(),
                      serveur=st["srv"] if k == "autre" else "", port=mails.FOURNISSEURS[k][2],
                      actif=True, vu=-1)
@@ -18937,11 +18943,18 @@ class Companion(QWidget):
                 go.setEnabled(True)
                 if isinstance(r, Exception) or not r[0]:
                     return etat.setText("❌ " + (mails.explain(r) if isinstance(r, Exception) else str(r[1])))
-                mails.save(d)
+                if hasattr(mails, "sauver_compte"):
+                    mails.sauver_compte(d)
+                else:
+                    mails.save(d)
                 etat.setText("✅ " + tr_("Connecté !"))
                 self.say("C'est connecté ! Je te préviendrai des nouveaux mails. Dis « mes mails » quand tu veux.")
                 QTimer.singleShot(900, w.close)
-                QTimer.singleShot(1200, lambda: self.mail_check(read=False))
+                mw = self.__dict__.get("mail_win")
+                if mw is not None and mw.isVisible() and hasattr(mw, "refresh"):
+                    QTimer.singleShot(1200, mw.refresh)      # la fenêtre des mails est ouverte : elle se met à jour
+                else:
+                    QTimer.singleShot(1200, lambda: self.mail_check(read=False))
             self._bg(lambda: mails.test(d), fin)
         go.clicked.connect(connecter)
         mdp.returnPressed.connect(connecter)
@@ -20683,8 +20696,7 @@ class Companion(QWidget):
                                r"boite (mail|aux lettres))\b", ta):
             if re.search(r"resume", ta):
                 self.mail_check(read=False, open_win=False)
-                s = mails.load()
-                self._bg(lambda: mails.unread(s, limit=8, body=True),
+                self._bg(lambda: mails.tout_non_lus(limit=8, body=True),
                          lambda res: self.mail_summary(res) if res and not isinstance(res, Exception)
                          else self.say("Aucun mail non lu à résumer."))
             else:
@@ -22677,7 +22689,7 @@ class Companion(QWidget):
             s = mails.load()
             if s.get("actif") and s.get("adresse") and s.get("mdp"):
                 self.cfg["mails_matin_jour"] = aujourd
-                self._bg(lambda: mails.unread(s, limit=8, body=True), self._mails_du_matin)
+                self._bg(lambda: mails.tout_non_lus(limit=8, body=True), self._mails_du_matin)
 
     def _mails_du_matin(self, res):
         if isinstance(res, Exception) or not res:
@@ -27092,7 +27104,7 @@ class MailsMatin(QWidget):
                                                                           if txt else "Il est vide."))
 
     def _lu(self, m, fr):
-        s = mails.load()
+        s = mails.compte(m.get("compte", "")) if hasattr(mails, "compte") else mails.load()
         self.comp._bg(lambda: mails.mark_read(s, m["uid"]), lambda _r: None)
         fr.setEnabled(False)
 

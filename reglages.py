@@ -2732,6 +2732,12 @@ class SettingsWindow(QWidget):
         notif = Switch(bool(s.get("notif", True)))
         self._row(card, "Aussi en notification du bureau", "", notif)
         state = self._info(card, "")
+        autres = [c.get("adresse") for c in (M.comptes() if hasattr(M, "comptes") else [])][1:]
+        b_autre = QPushButton("➕ Ajouter une autre adresse…")
+        b_autre.clicked.connect(lambda: self.comp.connecter_mails(nouveau=True))
+        self._row(card, "Autres adresses", (", ".join(autres) if autres else "Aucune pour l'instant.")
+                  + " Tu peux en ajouter autant que tu veux ; elles se gèrent aussi depuis la fenêtre des mails "
+                  "(bouton « ➕ Adresse »).", b_autre)
 
         def cur():
             d = M.load()

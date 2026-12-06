@@ -225,7 +225,8 @@ def unread(s, limit=20, since_uid=0, body=False):
                 dt = email.utils.parsedate_to_datetime(msg.get("Date")) if msg.get("Date") else None
             except Exception:
                 dt = None
-            out.append({"uid": u, "de": name, "adresse": addr, "sujet": _decode(msg.get("Subject")) or "(sans sujet)",
+            out.append({"uid": u, "compte": s.get("adresse", ""), "ts": dt.timestamp() if dt else 0.0,
+                        "de": name, "adresse": addr, "sujet": _decode(msg.get("Subject")) or "(sans sujet)",
                         "date": dt.astimezone().strftime("%d/%m %H:%M") if dt else "",
                         "texte": _body_text(msg) if body else ""})
         return out
@@ -301,3 +302,75 @@ def complet(s, uid, max_octets=20_000_000):
             except LookupError:
                 html = payload.decode("utf-8", "replace")
     return {"html": html, "texte": _body_text(msg, limit=20000), "images": images, "pieces": pieces}
+
+
+
+# ------------------------------------------------------------------ 📬 plusieurs adresses
+# mail.json garde la 1re adresse comme avant ; les autres sont dans sa liste « autres ».
+def comptes():
+    """Toutes tes adresses connectées : [dict, …] (la principale d'abord)."""
+    main = load()
+    out = []
+    if main.get("adresse"):
+        out.append({k: v for k, v in main.items() if k != "autres"})
+    out += [dict(a) for a in main.get("autres", []) if a.get("adresse")]
+    return out
+
+
+def compte(adresse):
+    """Le compte d'une adresse (ou la principale)."""
+    a = (adresse or "").strip().lower()
+    for c in comptes():
+        if c.get("adresse", "").strip().lower() == a:
+            return c
+    return {k: v for k, v in load().items() if k != "autres"}
+
+
+def sauver_compte(d):
+    """Enregistre une adresse : met à jour la sienne, ou l'ajoute aux autres."""
+    main = load()
+    d = {k: v for k, v in d.items() if k != "autres"}
+    a = d.get("adresse", "").strip().lower()
+    if not main.get("adresse") or main.get("adresse", "").strip().lower() == a:
+        main.update(d)
+    else:
+        autres = main.setdefault("autres", [])
+        for i, c in enumerate(autres):
+            if c.get("adresse", "").strip().lower() == a:
+                autres[i] = {**c, **d}
+                break
+        else:
+            autres.append(d)
+    save(main)
+
+
+def retirer_compte(adresse):
+    """Oublie une adresse (et son mot de passe)."""
+    main = load()
+    a = (adresse or "").strip().lower()
+    autres = [c for c in main.get("autres", []) if c.get("adresse", "").strip().lower() != a]
+    if main.get("adresse", "").strip().lower() == a:
+        if autres:                                    # la suivante devient la principale
+            nouveau = dict(autres.pop(0))
+            nouveau["autres"] = autres
+            main = {**{k: v for k, v in main.items() if k in ("intervalle", "notif")}, **nouveau}
+        else:
+            main.update(adresse="", mdp="", actif=False, vu=-1, autres=[])
+    else:
+        main["autres"] = autres
+    save(main)
+
+
+def tout_non_lus(limit=25, body=True):
+    """Les non lus de toutes tes adresses, du plus récent au plus ancien (chacun sait de quelle adresse il vient)."""
+    out, err = [], None
+    for c in comptes():
+        if not c.get("mdp"):
+            continue
+        try:
+            out += unread(c, limit=limit, body=body)
+        except Exception as e:
+            err = err or e
+    if not out and err is not None:
+        raise err
+    return sorted(out, key=lambda m: -m.get("ts", 0))[: limit * 2]

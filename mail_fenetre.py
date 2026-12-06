@@ -303,7 +303,8 @@ class MailWindow(QWidget):
     def __init__(self, comp, items):
         super().__init__(None, Qt.WindowType.Window)
         self.comp = comp
-        self.items = list(items)
+        self.tous = list(items)                      # les mails de toutes les adresses
+        self.items = list(items)                     # ceux qu'on montre (selon l'adresse choisie)
         self.cur_i = -1
         self.cases = []
         self.setObjectName("mailwin")
@@ -333,6 +334,16 @@ class MailWindow(QWidget):
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(comp.cfg.get("mail_theme", "nuit"))))
         self.theme_box.currentIndexChanged.connect(self._theme_change)
         haut.addWidget(self.theme_box)
+        # 📬 plusieurs adresses : on choisit laquelle regarder (ou toutes)
+        self.compte_box = QComboBox()
+        self.compte_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.compte_box.setMinimumContentsLength(24)
+        self.compte_box.currentIndexChanged.connect(self._filtrer)
+        haut.addWidget(self.compte_box)
+        b_adr = QPushButton("➕ " + tr("Adresse"))
+        b_adr.setToolTip(tr("Ajouter ou retirer une adresse mail"))
+        b_adr.clicked.connect(lambda: self._menu_comptes(b_adr))
+        haut.addWidget(b_adr)
         b = QPushButton("🔄 " + tr("Actualiser"))
         b.clicked.connect(self.refresh)
         haut.addWidget(b)
@@ -398,6 +409,65 @@ class MailWindow(QWidget):
         pv.addLayout(rang)
         corps.addWidget(pan, 13)
         v.addLayout(corps, 1)
+        self._remplir_comptes()
+        self.fill()
+
+    # ---------- 📬 les adresses
+    def _comptes(self):
+        try:
+            return [c.get("adresse", "") for c in mails.comptes()]
+        except Exception:
+            return []
+
+    def _remplir_comptes(self):
+        adrs = self._comptes()
+        for m in self.tous:                          # une adresse vue dans les mails (ex. la démo)
+            if m.get("compte") and m["compte"] not in adrs:
+                adrs.append(m["compte"])
+        cur = self.compte_box.currentData() or self.comp.cfg.get("mail_compte_vu", "")
+        self.compte_box.blockSignals(True)
+        self.compte_box.clear()
+        self.compte_box.addItem(f"📬 {tr('Toutes mes adresses')} ({len(self.tous)})", "")
+        for a in adrs:
+            n = sum(1 for m in self.tous if m.get("compte") == a)
+            self.compte_box.addItem(f"✉️ {a} ({n})", a)
+        i = self.compte_box.findData(cur)
+        self.compte_box.setCurrentIndex(i if i >= 0 else 0)
+        self.compte_box.blockSignals(False)
+        self.compte_box.setVisible(len(adrs) > 1)
+        self._appliquer_filtre()
+
+    def _appliquer_filtre(self):
+        a = self.compte_box.currentData() or ""
+        self.items = [m for m in self.tous if not a or m.get("compte") == a]
+
+    def _filtrer(self):
+        self.comp.cfg["mail_compte_vu"] = self.compte_box.currentData() or ""
+        self._appliquer_filtre()
+        self.cur_i = -1
+        self.fill()
+
+    def _menu_comptes(self, bouton):
+        from PyQt6.QtWidgets import QMenu
+        m = QMenu(self)
+        m.addAction("➕ " + tr("Ajouter une adresse mail…"), lambda: self.comp.connecter_mails(nouveau=True))
+        adrs = self._comptes()
+        if adrs:
+            m.addSeparator()
+            for a in adrs:
+                m.addAction("🗑️ " + tr("Retirer") + f" {a}", lambda aa=a: self._retirer(aa))
+        m.exec(bouton.mapToGlobal(bouton.rect().bottomLeft()))
+
+    def _retirer(self, adresse):
+        from PyQt6.QtWidgets import QMessageBox
+        r = QMessageBox.question(self, tr("Retirer une adresse"),
+                                 tr("Je ne relèverai plus les mails de cette adresse, et j'oublie son mot de passe :")
+                                 + f"\n{adresse}")
+        if r != QMessageBox.StandardButton.Yes:
+            return
+        mails.retirer_compte(adresse)
+        self.tous = [m for m in self.tous if m.get("compte") != adresse]
+        self._remplir_comptes()
         self.fill()
 
     def _marquer(self):
@@ -521,6 +591,9 @@ class MailWindow(QWidget):
             f"<span style='font-size:14pt'><b>{html.escape(m.get('sujet') or tr('(sans sujet)'))}</b></span><br>"
             f"<span style='color:#8d7482'>{html.escape(m.get('de', ''))} &lt;{html.escape(m.get('adresse', ''))}&gt;"
             f" · {html.escape(m.get('date', ''))}</span>  "
+            + (f"<br><span style='color:#8d7482; font-size:11px'>📬 {tr('reçu sur')} "
+               f"{html.escape(m.get('compte', ''))}</span> "
+               if m.get("compte") and len({x.get("compte") for x in self.tous}) > 1 else "") +
             f"<span style='background:{et[2]}; color:{et[3]}'>&nbsp;{et[1]} {html.escape(tr(et[0]))}&nbsp;</span>")
         txt = nettoyer(m.get("texte") or "") or tr("(pas de texte)")
         self._marquer()
@@ -531,7 +604,7 @@ class MailWindow(QWidget):
         if uid in self.complets:
             return self._afficher_complet(uid)
         if not m.get("demo"):
-            s_ = mails.load()
+            s_ = mails.compte(m.get("compte", ""))
 
             def fini(r, u=uid):
                 if isinstance(r, Exception) or not r:
@@ -632,34 +705,37 @@ class MailWindow(QWidget):
         m = self.cur()
         if not m:
             return
-        s = mails.load()
+        s = mails.compte(m.get("compte", ""))
         i = self.cur_i
 
         def fin(r):
             if isinstance(r, Exception):
                 return self.comp.say("Je n'ai pas pu le marquer comme lu : " + mails.explain(r))
             if 0 <= i < len(self.items):
-                self.items.pop(i)
+                parti = self.items.pop(i)
+                self.tous = [x for x in self.tous if x is not parti]
+                self._remplir_comptes()
             self.cur_i = min(i, len(self.items) - 1)
             self.fill(garder=True)
         self.comp._bg(lambda: mails.mark_read(s, m["uid"]), fin)
 
     def webmail(self):
-        s = mails.load()
+        m = self.cur()
+        s = mails.compte(m.get("compte", "")) if m else mails.load()
         url = mails.FOURNISSEURS.get(s.get("fournisseur", ""), (None,) * 6)[5]
         if url:
             QDesktopServices.openUrl(QUrl(url))
 
     def refresh(self):
-        s = mails.load()
         self.viki_txt.setText(tr("Je regarde…"))
 
         def done(r):
             if isinstance(r, Exception):
                 return self.viki_txt.setText(tr("Erreur :") + " " + html.escape(mails.explain(r)))
-            self.items = list(r)
+            self.tous = list(r)
+            self._remplir_comptes()
             self.fill(garder=True)
-        self.comp._bg(lambda: mails.unread(s, limit=25, body=True), done)
+        self.comp._bg(lambda: mails.tout_non_lus(limit=25, body=True), done)
 
 
 def demo(comp):
@@ -677,6 +753,9 @@ def demo(comp):
          "date": "ven. 4 déc. 22:15", "texte": "Une connexion a eu lieu. Si ce n'est pas toi, change ton mot de passe.",
          "uid": 5},
     ]
+    for k, it in enumerate(items):
+        it["compte"] = "moi@gmail.com" if k % 2 == 0 else "pro@exemple.fr"
+        it["demo"] = True
     w = MailWindow(comp, items)
     QTimer.singleShot(0, w.show)
     return w
