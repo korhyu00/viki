@@ -440,6 +440,13 @@ if IS_WIN:
 else:
     _XD = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     DATA_DIR = _migrate_dir(_XD / "compagnon", _XD / "viki") if PORTABLE else APP_DIR
+# 🔒 le Python de l'AppImage cherche les certificats à un seul endroit : on lui montre ceux du système
+if not os.environ.get("SSL_CERT_FILE") and not os.path.exists("/etc/ssl/cert.pem"):
+    for _cert in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                  "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"):
+        if os.path.exists(_cert):
+            os.environ["SSL_CERT_FILE"] = _cert
+            break
 ASSETS_DIR = DATA_DIR / "assets"
 # 🌸 le personnage par défaut : Viki, la version manga dessinée (l'ancienne image reste : « Viki classique »)
 PERSO_DEFAUT = ASSETS_DIR / "amies" / "viki_manga"

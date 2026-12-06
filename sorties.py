@@ -61,11 +61,65 @@ def date_trouvee(texte):
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
 
-def _page(url):
+def _page(url, data=None):
+    import gzip
     import urllib.request
-    rq = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "fr-FR,fr;q=0.9"})
+    rq = urllib.request.Request(url, data=data, headers={
+        "User-Agent": UA, "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.5", "Accept-Encoding": "gzip",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Cookie": "SRCHHPGBY=FR; _EDGE_CD=m=fr-fr; SRCHLANG=fr"})
     with urllib.request.urlopen(rq, timeout=12) as r:
-        return r.read().decode("utf-8", errors="ignore")
+        b = r.read()
+        if r.headers.get("Content-Encoding", "") == "gzip" or b[:2] == b"\x1f\x8b":
+            b = gzip.decompress(b)
+        return b.decode("utf-8", errors="ignore")
+
+
+MOTEURS_DOMAINES = ("bing.com", "duckduckgo.com", "mojeek.com", "brave.com", "microsoft.com", "msn.com",
+                    "google.", "qwant.com", "go.microsoft", "bingj.com")
+
+
+def vrai_lien(href):
+    """Les moteurs cachent l'adresse derrière un lien à eux : on retrouve la vraie page."""
+    import base64
+    from urllib.parse import parse_qs, unquote, urlparse
+    h = html.unescape(href or "")
+    if h.startswith("//"):
+        h = "https:" + h
+    try:
+        q = parse_qs(urlparse(h).query)
+        if "uddg" in q:                                      # DuckDuckGo
+            return unquote(q["uddg"][0])
+        if "bing.com/ck/" in h and "u" in q:                 # Bing : u=a1 + base64
+            u = q["u"][0]
+            if u.startswith("a1"):
+                u = u[2:]
+            return base64.urlsafe_b64decode(u + "=" * (-len(u) % 4)).decode("utf-8", errors="ignore")
+        if "/url" in h and "q" in q:                         # Google et compagnie
+            return q["q"][0]
+    except Exception:
+        pass
+    return h
+
+
+def liens_generiques(page, n=8):
+    """Lecture de secours, pour n'importe quel moteur : les liens vers d'autres sites, avec leur titre
+    et le texte qui suit (l'extrait)."""
+    out, vus = [], set()
+    for m in re.finditer(r'<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>(.*?)</a>', page, re.S | re.I):
+        url = vrai_lien(m.group(1))
+        titre = _propre(m.group(2))
+        if not url.startswith("http") or len(titre) < 12 or any(d in url for d in MOTEURS_DOMAINES):
+            continue
+        cle = re.sub(r"[?#].*$", "", url)
+        if cle in vus:
+            continue
+        vus.add(cle)
+        suite = _propre(page[m.end():m.end() + 1200])
+        out.append((titre[:140], url, re.sub(r"\s+", " ", suite)[:240]))
+        if len(out) >= n:
+            break
+    return out
 
 
 def _propre(t):
@@ -78,8 +132,8 @@ def parse_bing(page, n=8):
         a = re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', b, re.S)
         if not a:
             continue
-        url = html.unescape(a.group(1))
-        if not url.startswith("http") or "bing.com" in url:
+        url = vrai_lien(a.group(1))
+        if not url.startswith("http") or any(d in url for d in MOTEURS_DOMAINES):
             continue
         sn = re.search(r'<p[^>]*>(.*?)</p>', b, re.S)
         out.append((_propre(a.group(2)), url, _propre(sn.group(1)) if sn else ""))
@@ -103,15 +157,31 @@ def parse_mojeek(page, n=8):
 
 
 def moteurs(recherche):
-    """Les moteurs, dans l'ordre : DuckDuckGo (celui de Viki), puis Bing, puis Mojeek."""
-    from urllib.parse import quote
+    """Les moteurs, dans l'ordre. Chacun a sa lecture à lui, puis une lecture de secours (tous les liens)."""
+    from urllib.parse import quote, urlencode
 
     def bing(q, n):
-        return parse_bing(_page("https://www.bing.com/search?setlang=fr&cc=FR&q=" + quote(q)), n)
+        p = _page("https://www.bing.com/search?setlang=fr&cc=FR&mkt=fr-FR&q=" + quote(q))
+        return parse_bing(p, n) or liens_generiques(p, n)
+
+    def ddg_html(q, n):
+        p = _page("https://html.duckduckgo.com/html/", urlencode({"q": q, "kl": "fr-fr"}).encode())
+        return liens_generiques(p, n)
+
+    def ddg_lite(q, n):
+        return liens_generiques(_page("https://lite.duckduckgo.com/lite/?kl=fr-fr&q=" + quote(q)), n)
 
     def mojeek(q, n):
-        return parse_mojeek(_page("https://www.mojeek.com/search?lb=fr&q=" + quote(q)), n)
-    return [("DuckDuckGo", recherche), ("Bing", bing), ("Mojeek", mojeek)]
+        p = _page("https://www.mojeek.com/search?lb=fr&q=" + quote(q))
+        return parse_mojeek(p, n) or liens_generiques(p, n)
+
+    def brave(q, n):
+        return liens_generiques(_page("https://search.brave.com/search?source=web&q=" + quote(q)), n)
+    out = [("Bing", bing)]
+    if recherche is not None:
+        out.append(("DuckDuckGo", lambda q, n: recherche(q, n)))
+    return out + [("DuckDuckGo (html)", ddg_html), ("DuckDuckGo (lite)", ddg_lite), ("Mojeek", mojeek),
+                  ("Brave", brave)]
 
 
 def chercher(ville, recherche, pause=0.8):
@@ -121,13 +191,19 @@ def chercher(ville, recherche, pause=0.8):
     out = {}
     eng = [m for m in moteurs(recherche) if m[1] is not None]
     k_eng = 0
+    soucis = {}                                       # moteur -> ce qui n'a pas marché (pour t'expliquer)
     for cle, _t, q in categories(ville):
         res = []
-        while k_eng < len(eng) and not res:
+        essais = 0
+        while k_eng < len(eng) and not res and essais < len(eng):
+            essais += 1
             try:
                 res = eng[k_eng][1](q, 8) or []
-            except Exception:
+                if not res:
+                    soucis[eng[k_eng][0]] = "aucun résultat lisible"
+            except Exception as e:
                 res = []
+                soucis[eng[k_eng][0]] = (f"erreur {e.code}" if hasattr(e, "code") else type(e).__name__)
             if not res:
                 k_eng += 1                            # ce moteur ne répond pas : on essaie le suivant
         propres = []
@@ -138,6 +214,7 @@ def chercher(ville, recherche, pause=0.8):
         out[cle] = propres[:7]
         time.sleep(pause)
     out["_moteur"] = eng[k_eng][0] if k_eng < len(eng) else ""
+    out["_soucis"] = soucis
     return out
 
 
@@ -206,11 +283,8 @@ class Fenetre(QWidget):
 
     def lancer(self):
         self.info.setText("🔎 " + tr("Je cherche ce qui se passe à") + f" {self.ville}…")
-        mod = sys.modules.get(type(self.comp).__module__)
-        recherche = getattr(mod, "web_search", None)
-        if recherche is None:
-            self.info.setText(tr("La recherche web n'est pas disponible."))
-            return
+        mod = sys.modules.get(type(self.comp).__module__) or sys.modules.get("__main__")
+        recherche = getattr(mod, "web_search", None)          # (sinon : les moteurs intégrés ici suffisent)
 
         def travail():
             try:
@@ -224,11 +298,15 @@ class Fenetre(QWidget):
         threading.Thread(target=travail, daemon=True).start()
 
     def _fini(self, r):
+        soucis = {}
         if not isinstance(r, Exception):
             self.moteur = r.pop("_moteur", "")
+            soucis = r.pop("_soucis", {})
         if isinstance(r, Exception) or not any(r.values()):
+            detail = " · ".join(f"{k} : {v}" for k, v in soucis.items()) if soucis else \
+                (f"{type(r).__name__} : {r}"[:160] if isinstance(r, Exception) else "")
             self.info.setText(tr("Les moteurs de recherche ne m'ont rien renvoyé. Clique sur « Voir sur le web » "
-                                 "pour ouvrir la recherche dans ton navigateur."))
+                                 "pour ouvrir la recherche dans ton navigateur.") + (f"\n({detail})" if detail else ""))
             if hasattr(self.comp, "say"):
                 self.comp.say("Les moteurs de recherche ne me répondent pas… Je t'ai mis un bouton pour ouvrir la "
                               "recherche dans ton navigateur !")
@@ -237,7 +315,8 @@ class Fenetre(QWidget):
             return
         self.res = r
         n = sum(len(x) for x in r.values())
-        self.info.setText(f"✨ {n} " + tr("idées trouvées. Clique sur une idée pour ouvrir sa page."))
+        self.info.setText(f"✨ {n} " + tr("idées trouvées. Clique sur une idée pour ouvrir sa page.")
+                          + (f"  ({tr('via')} {self.moteur})" if getattr(self, "moteur", "") else ""))
         if hasattr(self.comp, "say"):
             c0 = (r.get("concerts") or [None])[0]
             self.comp.say(f"J'ai trouvé {n} idées de sorties à {self.ville} !"
