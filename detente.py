@@ -2323,6 +2323,12 @@ class Detente(QWidget):
             pass
 
     def dire(self, t):
+        """Elle parle… mais ne répète pas mot pour mot ce qu'elle a dit il y a moins de 10 minutes."""
+        now = time.monotonic()
+        dits = self.__dict__.setdefault("_dits", {})
+        if now - dits.get(t, -1e9) < 600:
+            return
+        dits[t] = now
         try:
             self.comp.say(t)
         except Exception:

@@ -21680,10 +21680,10 @@ class Companion(QWidget):
         "mange_elle": ["Retour à l'écurie ! Hihi.", "Désolée, ton cheval rentre à la maison !"],
         "arrive_toi": ["Un cheval arrivé pour toi !", "Bien joué, un de plus à l'arrivée !"],
         "arrive_elle": ["Un de mes chevaux est arrivé !", "Et un cheval à la maison pour moi !"],
-        "peche_elle": ["J'en ai un !", "Regarde ce que j'ai pêché !", "Hop, un poisson pour moi !"],
-        "peche_elle_rare": ["Waouh, regarde ma prise ! Incroyable !"],
-        "peche_ratee_elle": ["Oh, il s'est échappé…", "Zut, raté !"],
-        "peche_toi": ["Bravo, joli poisson !", "Belle prise !", "Tu pêches mieux que moi !"],
+        "peche_elle": ["J'en ai un !", "Regarde ce que j'ai pêché !", "Hop, un poisson pour moi !", "Ça mord ! Et hop !", "Un de plus dans mon panier !", "Pas mal, celui-là !"],
+        "peche_elle_rare": ["Waouh, regarde ma prise ! Incroyable !", "Je n'en reviens pas, quelle prise !", "Regarde-moi ça, un poisson rare !"],
+        "peche_ratee_elle": ["Oh, il s'est échappé…", "Zut, raté !", "Il était malin, celui-là…", "Raté de peu ! La prochaine fois.", "Il m'a filé entre les doigts !"],
+        "peche_toi": ["Bravo, joli poisson !", "Belle prise !", "Tu pêches mieux que moi !", "Joli coup de canne !", "Tu as la main !", "Celui-là, il est beau !"],
         "bataille": ["Bataille !", "Égalité… bataille !"],
         "bataille_toi": ["Oh non, tu as gagné la bataille !", "Tu ramasses tout ! Pas juste !"],
         "bataille_elle": ["J'ai gagné la bataille ! Hihi.", "Tout ça pour moi !"],
@@ -21695,10 +21695,10 @@ class Companion(QWidget):
         "pioche_elle": ["Je pioche…", "Rien pour moi, je pioche."],
         "derniere_elle": ["Plus qu'une carte !", "Attention, il ne me reste qu'une carte !"],
         "derniere_toi": ["Il ne te reste qu'une carte !", "Oh là, plus qu'une carte pour toi !"],
-        "jardin_arrose": ["Un peu d'eau pour toi, petite plante !", "J'arrose !", "Hop, à boire !"],
-        "jardin_recolte": ["Regarde, c'est mûr !", "Une belle récolte !"],
-        "jardin_plante": ["Je plante une petite salade, cadeau !"],
-        "jardin_merci": ["Merci de m'aider !", "Oh, tu l'as fait avant moi, merci !"],
+        "jardin_arrose": ["Un peu d'eau pour toi, petite plante !", "J'arrose !", "Hop, à boire !", "Bois bien, ma jolie !", "Un petit verre d'eau pour grandir !", "Voilà, ça va pousser plus vite !"],
+        "jardin_recolte": ["Regarde, c'est mûr !", "Une belle récolte !", "Ça sent bon le jardin !", "Hop, dans le panier !", "On a bien travaillé !", "Miam, ça a l'air bon !"],
+        "jardin_plante": ["Je plante une petite salade, cadeau !", "Une petite graine en cadeau !", "Je t'ai planté une surprise !", "Allez, pousse bien !"],
+        "jardin_merci": ["Merci de m'aider !", "Oh, tu l'as fait avant moi, merci !", "Tu es un super jardinier !", "À deux, ça va plus vite !", "Merci, on fait une bonne équipe !"],
     }
     JEU_IMPORTANT = {"menace_toi", "menace_elle", "paire_elle", "presque", "dame_toi", "dame_elle", "mange_toi",
                      "mange_elle", "peche_elle_rare", "bataille", "derniere_elle", "derniere_toi", "huit_elle"}
@@ -21721,10 +21721,20 @@ class Companion(QWidget):
         important = evt in self.JEU_IMPORTANT
         if now - self.__dict__.get("_jeu_dit", 0.0) < (3.5 if important else 8.0):
             return
+        der = self.__dict__.setdefault("_jeu_evt_t", {})
+        if not important and now - der.get(evt, -1e9) < 60:     # le même évènement : pas plus d'une fois par minute
+            return
         if not important and random.random() > 0.45:
             return
+        # 🔁 elle ne répète pas la même phrase : on pioche parmi celles qu'elle n'a pas dites récemment
+        recentes = self.__dict__.setdefault("_jeu_recentes", {}).setdefault(evt, [])
+        choix = [x for x in lignes if x not in recentes] or list(lignes)
+        ligne = random.choice(choix)
+        recentes.append(ligne)
+        del recentes[:-max(1, len(lignes) - 1)]
+        der[evt] = now
         self._jeu_dit = now
-        self.say(random.choice(lignes))
+        self.say(ligne)
 
     def _jeu_placer(self, fen):
         """Elle vient s'asseoir à côté du plateau (et reviendra à sa place après)."""
