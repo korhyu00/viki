@@ -39,6 +39,107 @@ try:                                          # 🎣 les poissons des nouveaux c
 except Exception:
     PP = None
 VALEUR = {1: 2, 2: 6, 3: 20}
+
+
+# ------------------------------------------------------------------ le personnage sans arme, en pose (pêche, feu de camp)
+def _avatar_dessine(comp, pose, tenue=""):
+    """Redessine le personnage dessiné (Viki manga, Brasier, ceux des extensions) SANS son arme, dans une pose :
+    « peche » (il tient la canne), « feu » (une guimauve sur un bâton), « boit » (une tasse), « dort ».
+    Renvoie (QPixmap, {point: (fx, fy)}) — les points en fraction de l'image — ou None si ce n'est pas un dessin."""
+    import sys as _sys
+    from PyQt6.QtGui import QImage, QPixmap
+    rd = (comp.__dict__.get("vanim") or {}).get("rendu")
+    d0 = getattr(rd, "d", None)
+    if d0 is None or not hasattr(d0, "articulations") or not hasattr(d0, "dessin_complet"):
+        return None
+    cls = type(d0)
+    mod = _sys.modules.get(cls.__module__)
+    L_, H_ = float(getattr(mod, "L", 600.0)), float(getattr(mod, "H", 1500.0))
+    d = cls()
+    d.arme_id = ""
+
+    class _E:
+        parle = joie = surprise = triste = colere = timide = vertige = musique = marche = inactif = False
+        dort = False
+        bouche, react, react_t, activite, regard = 0.0, "", 0.0, "", (0.0, 0.0)
+    e = _E()
+    e.tenue = tenue if tenue in getattr(d, "tenues", {}) else ""
+    d.prochain_cligne = d.prochain_tic = 1e9
+    for i in range(60):
+        d.animer(e, 100 + i * 0.05)
+    d.vu = 100.0
+    LW, LH = 1000, 1500                                   # plus large que le personnage : la canne dépasse
+    img = QImage(LW, LH, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(600 / L_, 1500 / H_)
+    p.translate(L_ / 2, H_)
+    p.scale(0.9, 0.9)
+    p.translate(-L_ / 2, -H_)
+    T = p.transform()
+    A = d.articulations()
+    ep = A["ep_d"]
+    pts = {}
+
+    def bras(dx1, dy1, dx2, dy2):
+        co = QPointF(ep.x() + dx1, ep.y() + dy1)
+        m = QPointF(co.x() + dx2, co.y() + dy2)
+        A["coude_d"], A["main_d"] = co, m
+        A["ang_main_d"] = math.degrees(math.atan2(dx2, dy2))
+        return m
+    if pose == "peche":                                   # la canne tenue à une main, pointée vers le lac
+        m = bras(40, 150, 110, -90)
+        u = QPointF(0.55, -0.835)
+        bout = QPointF(m.x() + u.x() * 560, m.y() + u.y() * 560)
+        p.setPen(QPen(QColor("#3b2418"), 11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(m.x() - u.x() * 90, m.y() - u.y() * 90), bout)
+        p.setPen(QPen(QColor("#111111"), 3))
+        p.setBrush(QColor("#c9c9d4"))
+        p.drawEllipse(QPointF(m.x() - u.x() * 50 + 14, m.y() - u.y() * 50), 16, 16)       # le moulinet
+        pts["bout"] = bout
+        pts["main"] = m
+    elif pose == "feu":                                   # une guimauve à griller, bâton vers le feu
+        m = bras(50, 140, 100, 40)
+        u = QPointF(0.84, 0.54)
+        bout = QPointF(m.x() + u.x() * 300, m.y() + u.y() * 300)
+        p.setPen(QPen(QColor("#6b4423"), 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(m.x() - u.x() * 30, m.y() - u.y() * 30), bout)
+        pts["bout"] = bout
+        pts["main"] = m
+    elif pose == "boit":                                  # la tasse près de la bouche
+        m = bras(10, 150, -60, -120)
+        pts["main"] = m
+    else:
+        pts["main"] = A["main_d"]
+    tn = d.tenues.get(e.tenue, d.tenues[""])
+    yeux = "ferme" if pose == "dort" else "normal"
+    p.save()
+    try:
+        d.dessin_complet(p, A, {"yeux": yeux, "bouche": "dodo" if pose == "dort" else "sourire", "sourcils": 0.0,
+                                "paupiere": 1.0 if pose == "dort" else 0.0}, tn, e, 100.0)
+    except Exception:
+        p.end()
+        return None
+    p.restore()
+    if pose == "boit":                                    # la tasse fumante, devant la main
+        m = pts["main"]
+        p.setPen(QPen(QColor("#111111"), 5))
+        p.setBrush(QColor("#d7263d"))
+        p.drawRoundedRect(QRectF(m.x() - 44, m.y() - 78, 88, 98), 14, 14)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(m.x() + 52, m.y() - 30), 20, 26)
+        p.setBrush(QColor("#5a3a22"))
+        p.drawEllipse(QPointF(m.x(), m.y() - 76), 40, 10)
+        pts["tasse"] = QPointF(m.x(), m.y() - 90)
+    if hasattr(A.get("tete"), "x"):
+        pts["tete"] = A["tete"]
+    p.end()
+    out = {}
+    for k, v in pts.items():
+        q = T.map(v)
+        out[k] = (q.x() / LW, q.y() / LH)
+    return QPixmap.fromImage(img), out
 MESSAGES = ["Tu fais de ton mieux, et c'est déjà beaucoup.", "Aujourd'hui, prends le temps de respirer.",
             "Quelqu'un pense à toi en ce moment.", "Les petites victoires comptent aussi.",
             "Bois un verre d'eau, ton corps te dira merci.", "Il n'y a pas de bon rythme : il y a le tien.",
@@ -205,6 +306,7 @@ class Lac(QWidget):
         self.t_dernier = time.monotonic()
         self.prise = ""
         self.avatar = avatar             # Viki, assise sur la berge avec sa canne
+        self.poses = {}                  # pose -> (image sans arme, points) pour les personnages dessinés
         self.v_etat, self.v_t0, self.v_prise = "attente", time.monotonic(), ""
         self.cible = QPointF(0.55, 0.66)
         self.bouchon = QPointF(self.cible)
@@ -244,6 +346,141 @@ class Lac(QWidget):
             else:
                 o["x"], o["y"] = rnd.uniform(0.3, 0.8), rnd.uniform(0.52, 0.92)
         self.update()
+
+    ACTIVITES = (("feu", 14.0), ("boit", 10.0), ("dort", 16.0))     # elle grignote, elle boit, elle dort
+
+    def _activite(self, now):
+        cycle = sum(d for _a, d in self.ACTIVITES)
+        t = now % cycle
+        for a, d in self.ACTIVITES:
+            if t < d:
+                return a, t
+            t -= d
+        return "dort", 0.0
+
+    def _coin_du_feu(self, p, w, h, now):
+        """🔥 Le coin du feu : une tente, un feu qui crépite, et le personnage qui grignote, boit et dort tranquille."""
+        from PyQt6.QtGui import QRadialGradient
+        ph = h * 0.46
+        x0, y0 = w * 0.0, h * 0.86 - ph
+        act, ta = self._activite(now)
+        # la tente, derrière
+        p.setPen(QPen(QColor("#2a1a10"), 2))
+        p.setBrush(QColor("#c0603a"))
+        tente = QPainterPath(QPointF(w * 0.005, h * 0.6))
+        tente.lineTo(QPointF(w * 0.07, h * 0.43))
+        tente.lineTo(QPointF(w * 0.135, h * 0.6))
+        tente.closeSubpath()
+        p.drawPath(tente)
+        p.setBrush(QColor("#3a1a10"))
+        porte = QPainterPath(QPointF(w * 0.055, h * 0.6))
+        porte.lineTo(QPointF(w * 0.07, h * 0.48))
+        porte.lineTo(QPointF(w * 0.085, h * 0.6))
+        porte.closeSubpath()
+        p.drawPath(porte)
+        # où est le feu (au bout du bâton de la pose « feu »)
+        pf = self.poses.get("feu")
+        if pf:
+            pm_w = ph * pf[0].width() / max(1, pf[0].height())
+            fx = x0 + pf[1].get("bout", (0.75, 0.6))[0] * pm_w
+        else:
+            fx = w * 0.17
+        fy = h * 0.88
+        # la lueur du feu sur la berge et l'eau
+        fl = 0.85 + 0.15 * math.sin(now * 9) * math.sin(now * 5.3)
+        halo = QRadialGradient(fx, fy - 10, w * 0.22)
+        halo.setColorAt(0, QColor(255, 160, 60, int(120 * fl)))
+        halo.setColorAt(0.6, QColor(255, 150, 60, int(40 * fl)))
+        halo.setColorAt(1, QColor(255, 150, 60, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(QPointF(fx, fy - 10), w * 0.22, h * 0.3)
+        # le personnage
+        pose = self.poses.get(act) or self.poses.get("feu")
+        if pose:
+            pm = pose[0].scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
+            if act == "dort":                              # il respire doucement en dormant
+                p.save()
+                k = 1 + 0.012 * math.sin(now * 1.6)
+                p.translate(x0 + pm.width() * 0.3, y0 + ph)
+                p.scale(1.0, k)
+                p.translate(-(x0 + pm.width() * 0.3), -(y0 + ph))
+                p.drawPixmap(int(x0), int(y0), pm)
+                p.restore()
+            else:
+                p.drawPixmap(int(x0), int(y0), pm)
+            pts = pose[1]
+        else:
+            pm, pts = None, {}
+            if self.avatar is not None and not self.avatar.isNull():
+                pm = self.avatar.scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
+                p.drawPixmap(int(x0), int(y0), pm)
+        pw = pm.width() if pm is not None else ph * 0.4
+
+        def pt(nom, defaut):
+            fx_, fy_ = pts.get(nom, defaut)
+            return QPointF(x0 + fx_ * pw, y0 + fy_ * ph)
+        # les bûches et les flammes
+        p.setPen(QPen(QColor("#2a1a10"), 2))
+        p.setBrush(QColor("#6b4423"))
+        for a in (-18, 18):
+            p.save()
+            p.translate(fx, fy)
+            p.rotate(a)
+            p.drawRoundedRect(QRectF(-w * 0.035, -5, w * 0.07, 11), 5, 5)
+            p.restore()
+        for (col, k, ph_) in (("#ff5a1f", 1.0, 0.0), ("#ffa21f", 0.7, 1.3), ("#ffe066", 0.42, 2.1)):
+            hh = h * 0.13 * k * (0.9 + 0.12 * math.sin(now * 11 + ph_))
+            lg = w * 0.028 * k
+            fl_ = QPainterPath(QPointF(fx - lg, fy))
+            sway = math.sin(now * 6 + ph_) * lg * 0.4
+            fl_.cubicTo(QPointF(fx - lg * 1.2, fy - hh * 0.5), QPointF(fx - lg * 0.2 + sway, fy - hh * 0.7),
+                        QPointF(fx + sway, fy - hh))
+            fl_.cubicTo(QPointF(fx + lg * 0.3 + sway, fy - hh * 0.6), QPointF(fx + lg * 1.2, fy - hh * 0.45), QPointF(fx + lg, fy))
+            fl_.closeSubpath()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(col))
+            p.drawPath(fl_)
+        for k in range(10):                               # des étincelles qui montent
+            u = (now * 0.5 + k * 0.137) % 1.0
+            sx = fx + math.sin(k * 7.1 + now * 2) * w * 0.02 * u
+            sy = fy - h * 0.12 - u * h * 0.3
+            p.setBrush(QColor(255, 200, 90, int(230 * (1 - u))))
+            p.drawEllipse(QPointF(sx, sy), 1.8, 1.8)
+        # ce qu'il fait
+        f = QFont()
+        f.setPixelSize(max(12, int(h * 0.04)))
+        f.setBold(True)
+        p.setFont(f)
+        if act == "feu":                                  # la guimauve qui dore au bout du bâton
+            b = pt("bout", (0.75, 0.6))
+            dore = min(1.0, ta / 9.0)
+            c = QColor(int(255 - 60 * dore), int(250 - 110 * dore), int(240 - 170 * dore))
+            p.setPen(QPen(QColor("#2a1a10"), 1.5))
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(b.x() - 7, b.y() - 6, 14, 12), 4, 4)
+            if ta > 10:
+                t = pt("tete", (0.3, 0.2))
+                p.setPen(QColor("#ffe9c0"))
+                p.drawText(QRectF(t.x() + 10, t.y() - h * 0.12, 160, 40), Qt.AlignmentFlag.AlignLeft, tr("miam !") + " 😋")
+        elif act == "boit":                               # la vapeur de la tasse
+            c = pt("tasse", (0.3, 0.4))
+            p.setPen(QPen(QColor(255, 255, 255, 120), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for k in range(3):
+                u = (now * 0.6 + k / 3) % 1.0
+                vp = QPainterPath(QPointF(c.x() - 6 + k * 6, c.y()))
+                vp.cubicTo(QPointF(c.x() - 14 + k * 6, c.y() - 12 - 20 * u), QPointF(c.x() + 6 + k * 6, c.y() - 24 - 20 * u),
+                           QPointF(c.x() - 2 + k * 6, c.y() - 36 - 24 * u))
+                p.drawPath(vp)
+        else:                                             # z z Z
+            t = pt("tete", (0.3, 0.2))
+            for k in range(3):
+                u = (now * 0.35 + k / 3) % 1.0
+                f.setPixelSize(int(h * (0.025 + 0.025 * u)))
+                p.setFont(f)
+                p.setPen(QColor(220, 230, 255, int(255 * (1 - u))))
+                p.drawText(QPointF(t.x() + 20 + 30 * u, t.y() - 20 - h * 0.12 * u), "z" if k < 2 else "Z")
 
     def _fin(self):
         if self.coin == "glace":
@@ -463,7 +700,7 @@ class Lac(QWidget):
         t = now
         mo = moment()
         coin = self.coin
-        if coin == "nuit":
+        if coin in ("nuit", "feu"):                       # la rivière de nuit et le feu de camp : à la nuit tombée
             mo = "nuit"
         pal = dict(PALETTES[mo])
         nuit = mo == "nuit"
@@ -638,33 +875,45 @@ class Lac(QWidget):
             p.drawEllipse(QPointF(fx * w, fy * h), 2.6, 2.6)
         vx, vy = w * 0.33, h * 0.76
         vt = now - self.v_t0
-        main = QPointF(w * 0.13, h * 0.52)
-        if self.avatar is not None and not self.avatar.isNull():
+        if coin == "feu":
+            self._coin_du_feu(p, w, h, now)
+        else:
+            main = QPointF(w * 0.13, h * 0.52)
+            canne = None
             ph = h * 0.46
-            pm = self.avatar.scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
-            p.drawPixmap(int(w * 0.01), int(h * 0.84 - ph), pm)
-            main = QPointF(w * 0.01 + pm.width() * 0.78, h * 0.84 - ph * 0.55)
-        canne = QPointF(main.x() + w * 0.1, main.y() - h * 0.16)
-        p.setPen(QPen(QColor("#6b4423"), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(main, canne)
-        vdy = math.sin(vt * 2.2) * 2.5
-        if self.v_etat == "mord":
-            vdy = 8 + math.sin(vt * 25) * 3
-            p.setPen(QPen(QColor(255, 255, 255, 140), 1.4))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            r = 8 + (vt * 30) % 18
-            p.drawEllipse(QPointF(vx, vy + 6), r * 1.5, r * 0.45)
-        p.setPen(QPen(QColor(255, 255, 255, 150), 1))
-        p.drawLine(canne, QPointF(vx, vy + vdy - 6))
-        self._bouchon(p, QPointF(vx, vy + vdy), 5, "#d6457f")
-        if self.v_etat == "prise" and self.v_prise:
-            f = QFont()
-            f.setPixelSize(38)
-            p.setFont(f)
-            p.setPen(QColor("#ffffff"))
-            u = min(1.0, vt / 0.6)
-            y = vy - 10 - math.sin(u * math.pi * 0.5) * 44
-            p.drawText(QRectF(vx - 40, y - 30, 80, 60), Qt.AlignmentFlag.AlignCenter, self.v_prise)
+            pose = self.poses.get("peche")
+            if pose:                                      # dessinée sans arme, la canne à la main
+                pm = pose[0].scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
+                x0, y0 = w * 0.01, h * 0.84 - ph
+                p.drawPixmap(int(x0), int(y0), pm)
+                bx, by = pose[1].get("bout", (0.8, 0.1))
+                canne = QPointF(x0 + bx * pm.width(), y0 + by * pm.height())
+            elif self.avatar is not None and not self.avatar.isNull():
+                pm = self.avatar.scaledToHeight(int(ph), Qt.TransformationMode.SmoothTransformation)
+                p.drawPixmap(int(w * 0.01), int(h * 0.84 - ph), pm)
+                main = QPointF(w * 0.01 + pm.width() * 0.78, h * 0.84 - ph * 0.55)
+            if canne is None:
+                canne = QPointF(main.x() + w * 0.1, main.y() - h * 0.16)
+                p.setPen(QPen(QColor("#6b4423"), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawLine(main, canne)
+            vdy = math.sin(vt * 2.2) * 2.5
+            if self.v_etat == "mord":
+                vdy = 8 + math.sin(vt * 25) * 3
+                p.setPen(QPen(QColor(255, 255, 255, 140), 1.4))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                r = 8 + (vt * 30) % 18
+                p.drawEllipse(QPointF(vx, vy + 6), r * 1.5, r * 0.45)
+            p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+            p.drawLine(canne, QPointF(vx, vy + vdy - 6))
+            self._bouchon(p, QPointF(vx, vy + vdy), 5, "#d6457f")
+            if self.v_etat == "prise" and self.v_prise:
+                f = QFont()
+                f.setPixelSize(38)
+                p.setFont(f)
+                p.setPen(QColor("#ffffff"))
+                u = min(1.0, vt / 0.6)
+                y = vy - 10 - math.sin(u * math.pi * 0.5) * 44
+                p.drawText(QRectF(vx - 40, y - 30, 80, 60), Qt.AlignmentFlag.AlignCenter, self.v_prise)
         # 🪵 le ponton, à droite, d'où tu pêches
         p.setPen(Qt.PenStyle.NoPen)
         for px in (0.86, 0.95):                           # les pieux dans l'eau
@@ -1766,21 +2015,23 @@ class Detente(QWidget):
             self.b_coins = {}
             for k in PP.ORDRE_COINS:
                 nom, desc, _p, _m = PP.COINS[k]
-                b = QPushButton({"lac": "🏞️ ", "mer": "🌊 ", "glace": "❄️ ", "nuit": "🏮 "}[k] + tr(nom))
+                b = QPushButton({"lac": "🏞️ ", "mer": "🌊 ", "glace": "❄️ ", "nuit": "🏮 ", "feu": "🔥 "}[k] + tr(nom))
                 b.setToolTip(tr(desc))
                 b.setCheckable(True)
                 b.clicked.connect(lambda _c=False, k=k: self.choisir_coin(k))
                 ligne.addWidget(b, 1)
                 self.b_coins[k] = b
-            self.b_amb = QPushButton("🔊")
+            self.b_amb = QPushButton()
             self.b_amb.setCheckable(True)
-            self.b_amb.setChecked(self.comp.cfg.get("peche_ambiance", True))
-            self.b_amb.setToolTip(tr("Les bruits du coin (vagues, vent, grillons…)"))
+            self.b_amb.setChecked(self.comp.cfg.get("peche_son", True))
+            self.b_amb.setToolTip(tr("Coupe ou remet tous les sons de la détente (bruits du coin, plouf, moulinet…)"))
+            self._texte_son()
             self.b_amb.clicked.connect(self._basculer_ambiance)
             ligne.addWidget(self.b_amb)
             v.addLayout(ligne)
             self.ambiance = PP.Ambiance(self.comp)
         self.lac = Lac(self, self._image_viki())
+        self._maj_poses()
         v.addWidget(self.lac, 1)
         self.l_peche = QLabel(tr("Clique sur l'eau pour lancer ta ligne : plus c'est loin, plus les poissons sont rares !"))
         self.l_peche.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1823,20 +2074,43 @@ class Detente(QWidget):
         amb = getattr(self, "ambiance", None)
         if amb is None:
             return
-        if self.isVisible() and self.tabs.currentIndex() == 0 and self.comp.cfg.get("peche_ambiance", True):
+        if self.isVisible() and self.tabs.currentIndex() == 0 and self.comp.cfg.get("peche_son", True):
             if amb.coin != self.lac.coin or amb.proc is None:
                 amb.jouer(self.lac.coin)
         else:
             amb.arreter()
             amb.coin = None
 
+    def _texte_son(self):
+        self.b_amb.setText("🔊 " + tr("Son") if self.b_amb.isChecked() else "🔇 " + tr("Muet"))
+
     def _basculer_ambiance(self):
-        self.comp.cfg["peche_ambiance"] = self.b_amb.isChecked()
+        self.comp.cfg["peche_son"] = self.b_amb.isChecked()
+        self.comp.cfg["peche_ambiance"] = True
+        self._texte_son()
         self._save()
         self._ambiance()
 
+    def _maj_poses(self):
+        """Le personnage sans arme : la canne à la main, ou au coin du feu (guimauve, tasse, dodo)."""
+        poses = {}
+        tenue = getattr(self.comp, "outfit", "") or ""
+        for k in ("peche", "feu", "boit", "dort"):
+            try:
+                r = _avatar_dessine(self.comp, k, tenue if isinstance(tenue, str) else "")
+            except Exception:
+                r = None
+            if r:
+                poses[k] = r
+        self.lac.poses = poses
+        self.lac.avatar = self._image_viki()
+
     def showEvent(self, e):
         super().showEvent(e)
+        try:
+            self._maj_poses()
+        except Exception:
+            pass
         QTimer.singleShot(300, self._ambiance)
 
     def hideEvent(self, e):
@@ -1860,6 +2134,8 @@ class Detente(QWidget):
             return None
 
     def _son(self, nom, volume=0.6):
+        if not self.comp.cfg.get("peche_son", True):      # 🔇 la détente en silence
+            return
         f = getattr(self.comp, "son", None)
         if f:
             f(nom, volume)
@@ -1873,7 +2149,7 @@ class Detente(QWidget):
                 pass
 
     def _viki_mord(self):
-        if not self.isVisible() or self.tabs.currentIndex() != 0:
+        if not self.isVisible() or self.tabs.currentIndex() != 0 or self.lac.coin == "feu":
             return self.viki_peche.start(4000)
         self.lac.v_etat, self.lac.v_t0 = "mord", time.monotonic()
         QTimer.singleShot(random.randint(700, 1300), self._viki_ferre)

@@ -43,8 +43,10 @@ COINS = {
     "nuit": ("La rivière de nuit", "lucioles, lanternes, poissons rares", ["gardon", "carpe", "anguille", "lune",
                                                                           "silure", "lanterne", "koi", "bouteille"],
              "nuit"),
+    "feu": ("Le feu de camp", "on se pose au coin du feu, tranquille", ["gardon", "perche", "carpe", "truite", "tortue",
+                                                                       "koi", "botte"], "nuit"),
 }
-ORDRE_COINS = ["lac", "mer", "glace", "nuit"]
+ORDRE_COINS = ["lac", "mer", "glace", "nuit", "feu"]
 
 
 def coin_du_poisson(cle):
@@ -284,6 +286,18 @@ def _ambiance(coin, duree=24.0):
         env = 0.5 + 0.5 * np.sin(2 * np.pi * t * 2 / duree + 1) * np.sin(2 * np.pi * t * 5 / duree)
         out += passe_bas(bruit, 500) * (0.6 + 0.4 * env) * 1.4
         out += passe_bas(bruit, 1800) * (0.5 + 0.5 * env) ** 4 * 0.25
+    elif coin == "feu":                                          # le feu qui crépite, doucement
+        out += passe_bas(bruit, 260) * 0.9                       # le ronron des flammes
+        nb = int(duree * 9)
+        for _ in range(nb):                                      # les petits craquements
+            i = int(rng.uniform(0, duree - 0.1) * SR)
+            m = int(rng.uniform(0.004, 0.02) * SR)
+            amp = rng.uniform(0.15, 0.9) * (1.0 if rng.random() < 0.85 else 2.2)
+            out[i:i + m] += rng.uniform(-1, 1, m) * np.exp(-np.arange(m) / (m / 4)) * amp
+        for k in range(2):                                       # quelques grillons au loin
+            f0 = 4400 + 250 * k
+            rythme = (np.sin(2 * np.pi * t * (1.7 + 0.5 * k) + k) > 0.7).astype(float)
+            out += np.sin(2 * np.pi * f0 * t) * rythme * (0.5 + 0.5 * np.sin(2 * np.pi * 40 * t)) * 0.018
     elif coin == "nuit":                                         # grillons et rivière qui coule
         out += passe_bas(bruit, 1200) * 0.5
         for k in range(3):
@@ -344,7 +358,7 @@ class Ambiance:
             cfg = getattr(self.comp, "cfg", {}) or {}
             if IS_WIN or not cfg.get("sons_jeux", True) or (hasattr(self.comp, "is_muted") and self.comp.is_muted()):
                 return
-            if not cfg.get("peche_ambiance", True):
+            if not cfg.get("peche_son", True) or not cfg.get("peche_ambiance", True):
                 return
             p = chemin_ambiance(self.coin)
             cmd = self.comp._play_cmd(p) if getattr(self.comp, "player_cmd", None) else None
