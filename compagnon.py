@@ -2096,7 +2096,7 @@ class DropWindow(QWidget):
 RONDS_CATALOGUE = {
     # id : (icône, nom, couleur, explication)
     "ecrire": ("✏️", "Écrire", "#e0607e", "Lui écrire (avec 📎 fichier et 🎤 micro)"),
-    "texte": ("🌐", "Texte", "#4a8fe0", "Traduire, corriger, mail, expliquer, résumer…"),
+    "texte": ("🌐", "Texte", "#4a8fe0", "Traduire, corriger, mail, expliquer, résumer, mode lecture…"),
     "pratique": ("📍", "Pratique", "#3fae6a", "Autour de moi, rappel, regarde mon écran"),
     "jouer": ("🎮", "Jouer", "#f08a3c", "Jouer avec elle : jeux, pêche, jardin, émotes"),
     "reglages": ("⚙️", "Réglages", "#9a6ad0", "Ouvrir les réglages"),
@@ -2861,6 +2861,14 @@ class RondsBar(QWidget):
             x.setEnabled(False)
             m.addSeparator()
             m.addAction("🔲  Traduire une zone de l'écran…", c.translate_zone)
+            if hasattr(c, "open_reader"):                  # 📖 lire des livres et des mangas
+                m.addSeparator()
+                m.addAction("📖  Mode lecture (livres, mangas)", lambda: c.open_reader())
+                try:
+                    if lecture and lecture.load_state().get("dernier"):
+                        m.addAction("📚  Reprendre ma lecture", c.resume_reading)
+                except Exception:
+                    pass
         elif rid == "pratique":
             if autour and hasattr(c, "nearby"):
                 nm = m.addMenu("📍  Autour de moi")
