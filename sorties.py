@@ -492,6 +492,11 @@ class Fenetre(QWidget):
             w.setProperty("sans_theme", True)
         self.zone.setWidget(box)
 
+    @staticmethod
+    def _ouvrir(u):
+        """(Un clic personnalisé ne doit rien renvoyer : sinon PyQt affiche une erreur.)"""
+        QDesktopServices.openUrl(QUrl(u))
+
     def _carte(self, titre, url, ext, date):
         f = QFrame()
         f.setObjectName("ev")
@@ -521,7 +526,7 @@ class Fenetre(QWidget):
         s.setStyleSheet("color:#c0603a; font-size:11px;")
         v.addWidget(s)
         h.addLayout(v, 1)
-        f.mousePressEvent = lambda _e, u=url: QDesktopServices.openUrl(QUrl(u))
+        f.mousePressEvent = lambda _e, u=url: self._ouvrir(u)
         return f
 
 

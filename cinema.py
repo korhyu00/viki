@@ -151,6 +151,30 @@ def image(url, referer=""):
     return pm if not pm.isNull() else None
 
 
+def ouvrir_lien(url):
+    """(Un clic personnalisé ne doit rien renvoyer : sinon PyQt affiche une erreur.)"""
+    if url:
+        QDesktopServices.openUrl(QUrl(url))
+
+
+def image_ou_article(url, page=""):
+    """L'image donnée ; si elle manque ou ne s'affiche pas, celle de l'article (og:image)."""
+    pm = None
+    try:
+        pm = image(url, page) if url else None
+    except Exception:
+        pm = None
+    if pm is None and page.startswith("http") and "news.google." not in page:
+        try:
+            import suivi
+            og = suivi.og_image(page)
+            if og and og != url:
+                pm = image(og, page)
+        except Exception:
+            pm = None
+    return pm
+
+
 # ------------------------------------------------------------------ fenêtre
 class _Sig(QObject):
     pret = pyqtSignal(str, object)
@@ -360,7 +384,7 @@ class CineWin(QWidget):
                 s.setMaximumWidth(w)
                 s.setWordWrap(True)
                 vv.addWidget(s)
-            carte.mousePressEvent = lambda _e, u=f.get("lien", ""): QDesktopServices.openUrl(QUrl(u)) if u else None
+            carte.mousePressEvent = lambda _e, u=f.get("lien", ""): ouvrir_lien(u)
             g.addWidget(carte, i // cols, i % cols, Qt.AlignmentFlag.AlignTop)
         for c in range(cols):
             g.setColumnStretch(c, 1)
@@ -385,7 +409,7 @@ class CineWin(QWidget):
         s.setStyleSheet("color:#a49fb4; font-size:11px;")
         v.addWidget(s)
         h.addLayout(v, 1)
-        f.mousePressEvent = lambda _e, u=it.get("lien", ""): QDesktopServices.openUrl(QUrl(u)) if u else None
+        f.mousePressEvent = lambda _e, u=it.get("lien", ""): ouvrir_lien(u)
         return f
 
     def _ligne_cinema(self, pl):
@@ -421,20 +445,18 @@ class CineWin(QWidget):
 
     # ---------- images (en arrière-plan, gardées en cache)
     def _demander_image(self, url, label, w, h, referer="", remplir=False):
-        if not url:
+        cle = url or ("page:" + referer if referer else "")
+        if not cle:
             return
-        deja = url in self._attente
-        self._attente.setdefault(url, []).append((label, w, h, remplir))
+        deja = cle in self._attente
+        self._attente.setdefault(cle, []).append((label, w, h, remplir))
         if deja:
             return
 
         def charger():
+            pm = image_ou_article(url, referer)       # 🖼️ sinon l'image de l'article lui-même
             try:
-                pm = image(url, referer)
-            except Exception:
-                pm = None
-            try:
-                self.sig.img.emit(url, pm)
+                self.sig.img.emit(cle, pm)
             except RuntimeError:
                 pass
         threading.Thread(target=charger, daemon=True).start()
